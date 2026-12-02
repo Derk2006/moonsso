@@ -1,0 +1,8 @@
+import {
+  "Derk2006/moonsso/src/crypto" @crypto,
+  "Derk2006/moonsso/src/ntlm" @ntlm,
+  "moonbitlang/core/encoding/utf16" @utf16,
+  "moonbitlang/core/env" @env,
+}
+
+pkgtype(kind: "executable")

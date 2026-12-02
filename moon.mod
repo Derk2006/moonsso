@@ -1,0 +1,13 @@
+name = "Derk2006/moonsso"
+
+version = "0.1.0"
+
+readme = "README.md"
+
+repository = "https://github.com/Derk2006/moonsso"
+
+license = "Apache-2.0"
+
+keywords = ["ntlm", "ntlmv2", "authentication", "windows", "spnego"]
+
+description = "NTLMv2 challenge-response for MoonBit, without FFI"

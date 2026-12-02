@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  check-test-build:
+    name: check / test / build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install MoonBit
+        run: |
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
+          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+
+      - name: Show toolchain
+        run: moon version --all
+
+      - name: Type check (warnings are errors)
+        run: moon check --deny-warn
+
+      - name: Unit tests
+        run: moon test
+
+      - name: Build library (wasm)
+        run: moon build --target wasm
+
+      - name: Build library (wasm-gc)
+        run: moon build --target wasm-gc
+
+      - name: Build CLI (js)
+        run: moon build --target js
+
+      - name: CLI describes a challenge
+        run: |
+          node _build/js/debug/build/cmd/moonsso/moonsso.js type2 \
+            "TlRMTVNTUAACAAAADAAMADAAAAABgoggASNFZ4mrze8AAAAAAAAAACMAIwA8AAAARABPAE0AQQBJAE4AAgAMAEQATwBNAEEASQBOAAEADABTAEUAUgBWAEUAUgAAAAA=" \
+            | tee /tmp/type2.txt
+          grep -q "challenge: 0123456789abcdef" /tmp/type2.txt
+          grep -q "target   : DOMAIN" /tmp/type2.txt
+
+      - name: CLI answers and verifies its own answer
+        run: |
+          OUT=$(node _build/js/debug/build/cmd/moonsso/moonsso.js respond \
+            --user User --domain Domain --password Password \
+            --challenge 0123456789abcdef --client-challenge aaaaaaaaaaaaaaaa \
+            --target-info 02000c0044004f004d00410049004e0001000c005300450052005600450052)
+          echo "$OUT"
+          T3=$(echo "$OUT" | sed -n 's/^type3 (base64)://p')
+          node _build/js/debug/build/cmd/moonsso/moonsso.js verify \
+            --user User --domain Domain --password Password \
+            --challenge 0123456789abcdef --type3 "$T3" | tee /tmp/verify.txt
+          grep -q "result   : ok" /tmp/verify.txt
+
+      - name: Wrong password is rejected
+        run: |
+          T3=$(node _build/js/debug/build/cmd/moonsso/moonsso.js respond \
+            --user User --domain Domain --password Password \
+            --challenge 0123456789abcdef | sed -n 's/^type3 (base64)://p')
+          node _build/js/debug/build/cmd/moonsso/moonsso.js verify \
+            --user User --domain Domain --password guessed \
+            --challenge 0123456789abcdef --type3 "$T3" | tee /tmp/fail.txt
+          grep -q "result   : fail" /tmp/fail.txt

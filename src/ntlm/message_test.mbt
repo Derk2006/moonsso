@@ -1,0 +1,52 @@
+let flags_all : UInt = 0x00000001U | 0x00000200U | 0x00008000U | 0x00080000U |
+  0x00800000U | 0x20000000U
+
+test "type 2 round trip" {
+  let name = @utf16.encode("DOMAIN", endianness=Little)
+  let info = b"\x02\x00\x0c\x00\x44\x00\x4f\x00\x4d\x00\x41\x00\x49\x00\x4e\x00\x00\x00\x00\x00"
+  let wire = encode_type2(flags_all, server_challenge, name, info)
+  assert_eq(message_type(wire), 2)
+  let parsed = parse_type2(wire)
+  assert_eq(parsed.flags(), flags_all)
+  assert_eq(@crypto.to_hex(parsed.server_challenge()), @crypto.to_hex(server_challenge))
+  assert_eq(@crypto.to_hex(parsed.target_name()), @crypto.to_hex(name))
+  // av_pairs drops the end-of-list pair, the blob builder adds it back.
+  assert_eq(parsed.av_pairs().length(), info.length() - 4)
+}
+
+test "type 1 carries the flags and stays 32 bytes" {
+  let wire = encode_type1(flags_all)
+  assert_eq(wire.length(), 32)
+  assert_eq(message_type(wire), 1)
+  assert_eq(@crypto.read_u32le(wire, 12), flags_all)
+}
+
+test "type 3 round trip" {
+  let blob = make_blob(0UL, client_challenge, target_info)
+  let response = ntlmv2_response("User", "Domain", "Password", server_challenge, blob)
+  let wire = encode_type3("User", "Domain", "WS01", b"", response, b"", flags_all)
+  assert_eq(message_type(wire), 3)
+  let parsed = parse_type3(wire)
+  assert_eq(parsed.user(), "User")
+  assert_eq(parsed.domain(), "Domain")
+  assert_eq(parsed.workstation(), "WS01")
+  assert_eq(@crypto.to_hex(parsed.nt_response()), @crypto.to_hex(response))
+  assert_true(
+    verify_response("User", "Domain", "Password", server_challenge, parsed.nt_response()),
+  )
+}
+
+test "truncated messages are rejected, not guessed at" {
+  let wire = encode_type2(flags_all, server_challenge, b"", b"")
+  let short = FixedArray::make(20, b'\x00')
+  for i = 0; i < 20; i = i + 1 {
+    short[i] = wire[i]
+  }
+  let mut rejected = false
+  try {
+    let _ = parse_type2(FixedArray::unsafe_reinterpret_as_bytes(short))
+  } catch {
+    _ => rejected = true
+  }
+  assert_true(rejected)
+}
