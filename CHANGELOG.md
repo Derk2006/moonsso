@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.1
+
+- The module root is now a package that re-exports the NTLM API, so
+  `import "Derk2006/moonsso"` works without naming `src/ntlm`.
+- Test files name the package explicitly, as the current compiler requires.
+
 ## 0.1.0
 
 - MD4, MD5, HMAC-MD5 and RC4, each checked against the vectors in its RFC.

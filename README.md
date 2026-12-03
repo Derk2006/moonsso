@@ -39,6 +39,18 @@ challenge, and until now there was nothing in the ecosystem that could.
 moon add Derk2006/moonsso
 ```
 
+Then import the module root:
+
+```moonbit
+// moon.pkg
+import {
+  "Derk2006/moonsso" @moonsso,
+}
+
+// or, to pull in only the wire format:
+//   "Derk2006/moonsso/src/ntlm" @ntlm
+```
+
 ## CLI
 
 Describe a challenge received in `WWW-Authenticate`:
@@ -79,11 +91,11 @@ moonsso verify --user User --domain Domain --password Password \
 ## Library
 
 ```moonbit
-let challenge = @ntlm.token_from_header(header_value)
-let msg = @ntlm.parse_type2(challenge)
-let blob = @ntlm.make_blob(0UL, client_challenge, msg.av_pairs())
-let response = @ntlm.ntlmv2_response("User", "Domain", "Password", msg.server_challenge(), blob)
-let type3 = @ntlm.encode_type3("User", "Domain", "WS01", lmv2, response, b"", flags)
+let challenge = @moonsso.token_from_header(header_value)
+let msg = @moonsso.parse_type2(challenge)
+let blob = @moonsso.make_blob(0UL, client_challenge, msg.av_pairs())
+let response = @moonsso.ntlmv2_response("User", "Domain", "Password", msg.server_challenge(), blob)
+let type3 = @moonsso.encode_type3("User", "Domain", "WS01", lmv2, response, b"", flags)
 ```
 
 ## Verification
@@ -110,7 +122,7 @@ moon test
 
 ## Status
 
-0.1.0, December 2026. The client response and the server check work; the
+0.1.1, December 2026. The client response and the server check work; the
 Kerberos half is the next milestone.
 
 ## License
