@@ -1,0 +1,102 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "Derk2006/moonsso"
+
+import {
+  "Derk2006/moonsso/src/http",
+  "Derk2006/moonsso/src/ntlm",
+  "Derk2006/moonsso/src/spnego",
+}
+
+// Values
+pub fn authorization_header(String, Bytes) -> String
+
+pub fn challenge_header(String) -> String
+
+pub fn challenge_header_with_token(String, Bytes) -> String
+
+pub fn compute_mic(Bytes, Bytes, Bytes, Bytes) -> Bytes
+
+pub fn describe(Bytes) -> String
+
+pub fn encode_type1(UInt) -> Bytes
+
+pub fn encode_type2(UInt, Bytes, Bytes, Bytes) -> Bytes
+
+pub fn encode_type3(String, String, String, Bytes, Bytes, Bytes, UInt) -> Bytes
+
+pub fn encode_type3_with_mic(String, String, String, Bytes, Bytes, Bytes, UInt, Bytes) -> Bytes
+
+pub fn is_ntlmssp(Bytes) -> Bool
+
+pub fn is_spnego(Bytes) -> Bool
+
+pub fn lmv2_response(String, String, String, Bytes, Bytes) -> Bytes
+
+pub fn make_blob(UInt64, Bytes, Bytes) -> Bytes
+
+pub fn message_type(Bytes) -> Int raise @ntlm.MessageError
+
+pub fn nt_hash(String) -> Bytes
+
+pub fn ntlmv2_hash(String, String, String) -> Bytes
+
+pub fn ntlmv2_response(String, String, String, Bytes, Bytes) -> Bytes
+
+pub fn parse_authorization(String) -> @http.Challenge raise
+
+pub fn parse_challenges(String) -> Array[@http.Challenge]
+
+pub fn parse_neg_targ(Bytes) -> @spnego.NegTarg raise @spnego.DerError
+
+pub fn parse_type2(Bytes) -> @ntlm.Type2 raise @ntlm.MessageError
+
+pub fn parse_type3(Bytes) -> @ntlm.Type3 raise @ntlm.MessageError
+
+pub fn preferred(Array[@http.Challenge]) -> @http.Challenge?
+
+pub fn session_base_key(String, String, String, Bytes) -> Bytes
+
+pub fn token_from_header(String) -> Bytes raise
+
+pub fn token_to_header(Bytes) -> String
+
+pub fn trim(String) -> String
+
+pub fn unwrap(Bytes) -> Bytes raise @spnego.DerError
+
+pub fn verify_mic(Bytes, Bytes, Bytes, Bytes) -> Bool
+
+pub fn verify_response(String, String, String, Bytes, Bytes) -> Bool
+
+pub fn wrap_challenge(Bytes, @spnego.NegState) -> Bytes
+
+pub fn wrap_init(Bytes) -> Bytes
+
+pub fn wrap_response(Bytes) -> Bytes
+
+pub fn wrap_response_state(Bytes, Int) -> Bytes
+
+pub fn wrap_targ(Bytes, @spnego.NegState?, Bytes?) -> Bytes
+
+pub fn wrap_targ_with_mech(Bytes, @spnego.NegState?, Bytes?, Bytes?) -> Bytes
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+pub using @http {type Challenge}
+
+pub using @http {type Client}
+
+pub using @spnego {type NegState}
+
+pub using @spnego {type NegTarg}
+
+pub using @http {type Server}
+
+pub using @ntlm {type Type2}
+
+pub using @ntlm {type Type3}
+
+// Traits
