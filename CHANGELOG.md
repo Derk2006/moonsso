@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.0
+
+- SPNEGO (RFC 4178): `NegTokenInit` and `NegTokenTarg` encoding, `unwrap`
+  that also accepts a bare NTLM message.
+- `Authorization` and `WWW-Authenticate` parsing: several schemes in one
+  header, quoted commas, case-insensitive scheme names.
+- `Client` and `Server`: the 401 → type 1 → type 2 → type 3 → 200
+  conversation, in SPNEGO or bare NTLM, following the server's choice.
+- CLI: `spnego`, `unwrap`, `negotiate`; `respond --spnego` prints the ready
+  `Authorization` value; `verify --authorization` takes the header as sent.
+- CI parses the generated DER with `openssl asn1parse` and re-derives the
+  NTLMv2 proof from MS-NLMP in Python.
+
 ## 0.1.1
 
 - The module root is now a package that re-exports the NTLM API, so

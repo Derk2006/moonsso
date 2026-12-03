@@ -1,6 +1,8 @@
 import {
   "Derk2006/moonsso/src/crypto" @crypto,
+  "Derk2006/moonsso/src/http" @http,
   "Derk2006/moonsso/src/ntlm" @ntlm,
+  "Derk2006/moonsso/src/spnego" @spnego,
   "moonbitlang/core/encoding/utf16" @utf16,
   "moonbitlang/core/env" @env,
 }

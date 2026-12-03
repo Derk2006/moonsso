@@ -19,3 +19,13 @@ pub using @ntlm {
   type Type2,
   type Type3,
 }
+
+pub using @spnego {
+  wrap_init,
+  wrap_response,
+  wrap_response_state,
+  unwrap,
+  is_ntlmssp,
+  is_spnego,
+  describe,
+}

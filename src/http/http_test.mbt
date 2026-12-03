@@ -1,0 +1,88 @@
+/// Header parsing and a full client/server conversation, in both schemes.
+
+const CHALLENGE : Bytes = b"\x01\x23\x45\x67\x89\xab\xcd\xef"
+
+fn scheme_of(header : String) -> String raise {
+  @http.parse_authorization(header).scheme()
+}
+
+test "two schemes in one header are both seen" {
+  let challenges = @http.parse_challenges("Negotiate, NTLM")
+  assert_eq(challenges.length(), 2)
+  assert_eq(challenges[0].scheme(), "Negotiate")
+  assert_eq(challenges[0].token().length(), 0)
+  assert_eq(challenges[1].scheme(), "NTLM")
+}
+
+test "a quoted comma does not split the header" {
+  let challenges = @http.parse_challenges("Basic realm=\"a,b\", NTLM")
+  assert_eq(challenges.length(), 2)
+  assert_eq(challenges[0].scheme(), "Basic")
+  assert_eq(challenges[1].scheme(), "NTLM")
+}
+
+test "a challenge without a token is not usable" {
+  let mut none_seen = false
+  match @http.preferred(@http.parse_challenges("Negotiate, NTLM")) {
+    None => none_seen = true
+    Some(_) => ()
+  }
+  assert_true(none_seen)
+}
+
+test "spnego is preferred over raw ntlm when both carry a token" {
+  let token = @ntlm.token_to_header(b"\x01\x02\x03\x04")
+  let picked = @http.preferred(
+    @http.parse_challenges("NTLM " + token + ", Negotiate " + token),
+  )
+  match picked {
+    Some(challenge) => assert_eq(challenge.scheme(), "Negotiate")
+    None => abort("expected a challenge")
+  }
+}
+
+test "authorization round trips" {
+  let value = @http.authorization_header("NTLM", b"\x01\x02\x03\x04")
+  let parsed = @http.parse_authorization(value)
+  assert_eq(parsed.scheme(), "NTLM")
+  assert_eq(parsed.token().length(), 4)
+  assert_eq(parsed.token()[0].to_int(), 1)
+}
+
+test "a full spnego conversation ends in acceptance" {
+  let client = @http.Client::new("User", "Domain", "Password")
+  let server = @http.Server::new("User", "Domain", "Password", CHALLENGE)
+
+  let first = client.start()
+  assert_eq(scheme_of(first), "Negotiate")
+  let challenge = server.challenge_for(first)
+  assert_eq(scheme_of(challenge), "Negotiate")
+  let answer = client.answer(challenge)
+  assert_eq(scheme_of(answer), "Negotiate")
+  assert_true(server.accept(answer))
+
+  let wrong = @http.Server::new("User", "Domain", "not-the-password", CHALLENGE)
+  assert_false(wrong.accept(answer))
+}
+
+test "a bare ntlm conversation still works" {
+  let client = @http.Client::new("User", "Domain", "Password").bare()
+  let server = @http.Server::new("User", "Domain", "Password", CHALLENGE)
+
+  let first = client.start()
+  assert_eq(scheme_of(first), "NTLM")
+  let challenge = server.challenge_for(first)
+  assert_eq(scheme_of(challenge), "NTLM")
+  let answer = client.answer(challenge)
+  assert_eq(scheme_of(answer), "NTLM")
+  assert_true(server.accept(answer))
+}
+
+test "the scheme is matched case-insensitively" {
+  let client = @http.Client::new("User", "Domain", "Password")
+  let server = @http.Server::new("User", "Domain", "Password", CHALLENGE)
+  let token = @http.parse_authorization(client.start()).token()
+  let challenge = server.challenge_for("negotiate " + @ntlm.token_to_header(token))
+  assert_eq(scheme_of(challenge), "Negotiate")
+  assert_true(server.accept(client.answer(challenge)))
+}

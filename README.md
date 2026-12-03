@@ -18,7 +18,15 @@ challenge, and until now there was nothing in the ecosystem that could.
   format, with security buffers bounds-checked.
 - `verify_response` — the server side: recompute the proof over the blob the
   client sent and compare.
-- `moonsso` CLI — describe a challenge, build an answer, check one.
+- `wrap_init`, `wrap_response`, `unwrap` — the SPNEGO wrapper from RFC 4178,
+  both the `NegTokenInit` a client opens with and the `NegTokenTarg` both
+  sides use afterwards. `unwrap` also takes a bare NTLM message.
+- `Authorization` / `WWW-Authenticate` handling — several schemes in one
+  header, quoted commas, case-insensitive scheme names.
+- `Client` and `Server` — the whole 401 → type 1 → type 2 → type 3 → 200
+  conversation, in either scheme.
+- `moonsso` CLI — describe a challenge, build an answer, check one, show the
+  negotiation.
 
 ## What it does not do
 
@@ -26,12 +34,13 @@ challenge, and until now there was nothing in the ecosystem that could.
   every server that matters negotiates v2. Refusing them is a feature.
 - **Kerberos.** Planned, not present. `src/crypto` already carries the RC4 and
   HMAC-MD5 that RC4-HMAC needs, which is why it is laid out this way.
-- **SPNEGO wrapping.** A raw NTLM token is what goes in the header today; the
-  ASN.1 wrapper is a later step.
 - **Message signing and sealing.** RC4 is implemented because the protocol
   uses it, not because it should be used for anything new.
 - **Transport security.** NTLM authenticates a client to a server. It does not
   encrypt the channel and does not replace TLS.
+- **Sockets.** The HTTP layer works on header values, not on connections. What
+  to do with a 401 is the caller's loop; what to put in the header is this
+  library's job.
 
 ## Install
 
@@ -49,11 +58,48 @@ import {
 
 // or, to pull in only the wire format:
 //   "Derk2006/moonsso/src/ntlm" @ntlm
+// or the conversation as well:
+//   "Derk2006/moonsso/src/http" @http
+```
+
+## HTTP
+
+```moonbit
+let client = @http.Client::new("User", "Domain", "Password")
+let server = @http.Server::new("User", "Domain", "Password", challenge)
+
+let first = client.start()                    // Authorization: Negotiate <type 1>
+let www = server.challenge_for(first)         // WWW-Authenticate: Negotiate <type 2>
+let answer = client.answer(www)               // Authorization: Negotiate <type 3>
+assert_true(server.accept(answer))            // true if the password is right
+```
+
+The same code with `.bare()` speaks plain `NTLM` instead of `Negotiate`, and
+the client follows whichever scheme the server used.
+
+`moonsso negotiate` prints the exchange:
+
+```
+GET / HTTP/1.1
+
+401 Unauthorized
+WWW-Authenticate: Negotiate
+
+GET / HTTP/1.1
+Authorization: Negotiate YEAGBisGAQUFAqA2MDSgDjAMBgorBgEEAYI3AgIKoiIEIE5UTE1TU1AA...
+
+401 Unauthorized
+WWW-Authenticate: Negotiate oWswaaADCgEBomIEYE5UTE1TU1AAAgAAAAMAAwAMAAAAAYKIIAEjRWeJq83v...
+
+GET / HTTP/1.1
+Authorization: Negotiate oYGtMIGqooGnBIGkTlRMTVNTUAADAAAAAAAAAFQAAABQAFAAVAAA...
+
+200 OK
 ```
 
 ## CLI
 
-Describe a challenge received in `WWW-Authenticate`:
+Describe a challenge received in `WWW-Authenticate` (SPNEGO or bare):
 
 ```sh
 moonsso type2 "TlRMTVNTUAACAAAADAAMADAAAAABgoggASNFZ4mrze8..."
@@ -73,20 +119,26 @@ Build an answer:
 ```sh
 moonsso respond --user User --domain Domain --password Password \
     --challenge 0123456789abcdef --client-challenge aaaaaaaaaaaaaaaa \
-    --target-info 02000c0044004f004d00410049004e0001000c005300450052005600450052
+    --target-info 02000c0044004f004d00410049004e0001000c005300450052005600450052 \
+    --spnego
 ```
 
 ```
 ntlmv2 response: 59794363584165df50b9e420f52f23560101000000000000000000...
 type3 (base64):TlRMTVNTUAADAAAAGAAYAFQAAABPAE8AbAAAAAwADABAAAAACAAI...
+authorization : Negotiate oYGtMIGqooGnBIGkTlRMTVNTUAADAAAAAAAAAFQAAABQAFAA...
 ```
 
-Check one that arrived from a client:
+Check one that arrived from a client, straight from the header:
 
 ```sh
 moonsso verify --user User --domain Domain --password Password \
-    --challenge 0123456789abcdef --type3 "TlRMTVNTUAADAAAA..."
+    --challenge 0123456789abcdef \
+    --authorization "Negotiate oYGtMIGqooGnBIGkTlRMTVNTUAADAAAA..."
 ```
+
+`moonsso unwrap <token>` names the layers of any token and, for a type 2
+message, shows the challenge inside.
 
 ## Library
 
@@ -113,8 +165,14 @@ Tests are known-answer tests wherever a specification provides them:
 The wire format is additionally checked by replaying a type 3 message
 produced by a different implementation (`node-ntlm-client`) through
 `parse_type3` and `verify_response`. That fixture is the only byte string in
-the test suite this project did not produce itself, which is what makes it
-worth keeping.
+the NTLM test suite this project did not produce itself, which is what makes
+it worth keeping.
+
+The SPNEGO encoding is checked by `openssl asn1parse`, which parses the DER
+independently of this code: CI asserts that the OIDs `1.3.6.1.5.5.2` and
+`1.3.6.1.4.1.311.2.2.10` appear where RFC 4178 puts them. The NTLMv2 proof
+produced by the HTTP conversation is re-derived from MS-NLMP in Python, with a
+from-scratch MD4, and must match byte for byte.
 
 ```sh
 moon test
@@ -122,8 +180,9 @@ moon test
 
 ## Status
 
-0.1.1, December 2026. The client response and the server check work; the
-Kerberos half is the next milestone.
+0.2.0, December 2026. The client response, the server check and the HTTP
+conversation work in both SPNEGO and bare NTLM; the Kerberos half is the next
+milestone.
 
 ## License
 

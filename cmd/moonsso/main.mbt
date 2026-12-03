@@ -16,8 +16,12 @@ fn usage() -> Unit {
   println("  moonsso type2 <base64>")
   println("  moonsso respond --user U --domain D --password P --challenge <hex> [options]")
   println("  moonsso verify  --user U --domain D --password P --challenge <hex> --type3 <base64>")
+  println("  moonsso spnego  <type1-base64>")
+  println("  moonsso unwrap  <token-base64>")
+  println("  moonsso negotiate [--user U] [--domain D] [--password P]")
   println("")
   println("respond options:")
+  println("  --spnego                   also print an Authorization value")
   println("  --client-challenge <hex>   8 bytes, default 0000000000000000")
   println("  --target-info <hex>        AV pairs without the end-of-list pair")
   println("  --timestamp <filetime>     Windows FILETIME, default 0")
@@ -105,7 +109,12 @@ fn describe_flags(flags : UInt) -> String {
 
 fn cmd_type2(arg : String) -> Unit raise {
   let bytes = @ntlm.token_from_header(arg)
-  let msg = @ntlm.parse_type2(bytes)
+  let wrapped = @spnego.is_spnego(bytes)
+  let bare = @spnego.unwrap(bytes)
+  let msg = @ntlm.parse_type2(bare)
+  if wrapped {
+    println("layer    : spnego (type 2 was wrapped)")
+  }
   println("message  : challenge (2)")
   println("flags    : 0x" + @crypto.hex_u32(msg.flags()) + "  " + describe_flags(msg.flags()))
   println("challenge: " + @crypto.to_hex(msg.server_challenge()))
@@ -124,9 +133,15 @@ fn cmd_respond(args : Array[String]) -> Unit raise {
   let mut target_info : Bytes = b""
   let mut timestamp = 0UL
   let mut workstation = ""
+  let mut spnego = false
   let mut i = 0
   while i < args.length() {
     let key = args[i]
+    if key == "--spnego" {
+      spnego = true
+      i = i + 1
+      continue
+    }
     let value = if i + 1 < args.length() { args[i + 1] } else { "" }
     match key {
       "--user" => user = value
@@ -154,6 +169,12 @@ fn cmd_respond(args : Array[String]) -> Unit raise {
   let type3 = @ntlm.encode_type3(user, domain, workstation, lm, nt, b"", flags)
   println("ntlmv2 response: " + @crypto.to_hex(nt))
   println("type3 (base64):" + @ntlm.token_to_header(type3))
+  if spnego {
+    println(
+      "authorization : Negotiate " +
+      @ntlm.token_to_header(@spnego.wrap_response(type3)),
+    )
+  }
 }
 
 fn cmd_verify(args : Array[String]) -> Unit raise {
@@ -172,6 +193,10 @@ fn cmd_verify(args : Array[String]) -> Unit raise {
       "--password" => password = value
       "--challenge" => challenge = parse_hex(value)
       "--type3" => type3 = @ntlm.token_from_header(value)
+      "--authorization" => {
+        let request = @http.parse_authorization(value)
+        type3 = @spnego.unwrap(request.token())
+      }
       _ => fail("unknown option " + key)
     }
     i = i + 2
@@ -191,6 +216,76 @@ fn cmd_verify(args : Array[String]) -> Unit raise {
   }
 }
 
+fn cmd_spnego(arg : String) -> Unit raise {
+  let type1 = @ntlm.token_from_header(arg)
+  let is_type1 = try {
+    @ntlm.message_type(type1) == 1
+  } catch {
+    _ => false
+  }
+  if !is_type1 {
+    fail("expected a type 1 message")
+  }
+  let wrapped = @spnego.wrap_init(type1)
+  println("spnego (base64): " + @ntlm.token_to_header(wrapped))
+  println("spnego (hex)   : " + @crypto.to_hex(wrapped))
+}
+
+fn cmd_unwrap(arg : String) -> Unit raise {
+  let token = @ntlm.token_from_header(arg)
+  println("outer    : " + @spnego.describe(token))
+  let bare = @spnego.unwrap(token)
+  println("inner    : " + @spnego.describe(bare) + " (" + bare.length().to_string() + " bytes)")
+  let kind = @ntlm.message_type(bare)
+  println("type     : " + kind.to_string())
+  if kind == 2 {
+    let msg = @ntlm.parse_type2(bare)
+    println("challenge: " + @crypto.to_hex(msg.server_challenge()))
+  }
+}
+
+fn cmd_negotiate(args : Array[String]) -> Unit raise {
+  let mut user = "User"
+  let mut domain = "Domain"
+  let mut password = "Password"
+  let mut i = 0
+  while i + 1 < args.length() {
+    match args[i] {
+      "--user" => user = args[i + 1]
+      "--domain" => domain = args[i + 1]
+      "--password" => password = args[i + 1]
+      _ => ()
+    }
+    i = i + 2
+  }
+  let client = @http.Client::new(user, domain, password)
+  let server = @http.Server::new(
+    user, domain, password, b"\x01\x23\x45\x67\x89\xab\xcd\xef",
+  )
+  println("GET / HTTP/1.1")
+  println("")
+  println("401 Unauthorized")
+  println("WWW-Authenticate: Negotiate")
+  println("")
+  let first = client.start()
+  println("GET / HTTP/1.1")
+  println("Authorization: " + first)
+  println("")
+  let challenge = server.challenge_for(first)
+  println("401 Unauthorized")
+  println("WWW-Authenticate: " + challenge)
+  println("")
+  let answer = client.answer(challenge)
+  println("GET / HTTP/1.1")
+  println("Authorization: " + answer)
+  println("")
+  if server.accept(answer) {
+    println("200 OK")
+  } else {
+    println("401 Unauthorized")
+  }
+}
+
 fn main {
   let argv = @env.args()
   // argv[0] is the interpreter on some backends and the program name on
@@ -198,7 +293,12 @@ fn main {
   let mut at = -1
   let mut i = 0
   while i < argv.length() && at < 0 {
-    if argv[i] == "type2" || argv[i] == "respond" || argv[i] == "verify" {
+    if argv[i] == "type2" ||
+      argv[i] == "respond" ||
+      argv[i] == "verify" ||
+      argv[i] == "spnego" ||
+      argv[i] == "unwrap" ||
+      argv[i] == "negotiate" {
       at = i
     }
     i = i + 1
@@ -219,6 +319,9 @@ fn main {
       "type2" => cmd_type2(rest[0])
       "respond" => cmd_respond(rest)
       "verify" => cmd_verify(rest)
+      "spnego" => cmd_spnego(rest[0])
+      "unwrap" => cmd_unwrap(rest[0])
+      "negotiate" => cmd_negotiate(rest)
       _ => usage()
     }
   } catch {
