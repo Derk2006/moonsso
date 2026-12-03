@@ -47,7 +47,7 @@ negotiate moonbit → 0
 TLS 与企业级密码学原语集合。本项目的 MD4/MD5/HMAC-MD5/RC4 是内部实现（`src/crypto`），不作为密码学库发布，也不导出为公共 API 之外的用途；NTLM 的哈希构造与 TLS 的密钥派生没有共用代码路径。
 
 **`oilleelssq-wq/MoonBit-PKI`、`lindividual/der`、`hbYlj/moonldap`**
-通用 ASN.1 DER 编解码。本项目的 DER 编解码只有约 90 行，服务于两个 SPNEGO 结构（`NegTokenInit`、`NegTokenTarg`），只支持定长编码，明确拒绝不定长 BER；没有、也不打算发布成通用 DER 包。之所以不依赖现成 DER 库：SPNEGO 只需要读取 `[2] OCTET STRING` 里的令牌，引一个通用编解码器会把依赖面扩大到整个 X.509 生态。
+通用 ASN.1 DER 编解码。本项目的 DER 编解码只有约 140 行，服务于两个 SPNEGO 结构（`NegTokenInit`、`NegTokenTarg`），只支持定长编码，明确拒绝不定长 BER；没有、也不打算发布成通用 DER 包。之所以不依赖现成 DER 库：SPNEGO 只需要读取 `[2] OCTET STRING` 里的令牌，引一个通用编解码器会把依赖面扩大到整个 X.509 生态。
 
 ## 差异化边界
 
@@ -59,7 +59,7 @@ TLS 与企业级密码学原语集合。本项目的 MD4/MD5/HMAC-MD5/RC4 是内
 ## 上游与实现方式
 
 - 规范：MS-NLMP、RFC 4178、RFC 4559、RFC 1320/1321/2202。
-- 测试向量来自规范本身；互操作样本来自 `node-ntlm-client` 生成的一条 type 3 消息（已固化为 fixture，并在测试注释中注明来源）。
+- 测试向量来自规范本身；互操作样本来自两个独立实现：`node-ntlm-client` 生成的一条 type 3，以及 `pyspnego` 0.13 生成的一条带 MIC 的 type 3，均已固化为 fixture 并在测试注释中注明来源。
 - 实现方式：按规范独立重写，未复制任何现有实现源码。
 
 ## 决策

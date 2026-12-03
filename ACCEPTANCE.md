@@ -1,4 +1,4 @@
-# 验收记录 — MoonSSO 0.3.0
+# 验收记录 — MoonSSO 0.3.1
 
 本文件把报名材料里的每一句可验证的话，对应到一条能复跑的命令和它的实际输出。
 日期：2026-12-03。
@@ -21,7 +21,7 @@ CI 用的工具链比本地新，这一点是有意的：0.1.0 时期本地看�
 | # | 声明 | 命令 | 结果 |
 |---|---|---|---|
 | 1 | 类型检查零警告 | `moon check --deny-warn` | 无输出，退出码 0 |
-| 2 | 单元测试全过 | `moon test` | `Total tests: 50, passed: 50, failed: 0` |
+| 2 | 单元测试全过 | `moon test` | `Total tests: 56, passed: 56, failed: 0` |
 | 3 | wasm 后端可构建 | `moon build --target wasm` | 成功 |
 | 4 | wasm-gc 后端可构建 | `moon build --target wasm-gc` | 成功 |
 | 5 | js 后端可构建 | `moon build --target js` | 成功 |
@@ -34,7 +34,22 @@ CI 用的工具链比本地新，这一点是有意的：0.1.0 时期本地看�
 | 12 | 要求 MIC 的挑战能签名并校验 | `moonsso negotiate --mic` | 打印 16 字节 MIC，`200 OK` |
 | 13 | 本库的应答被独立实现接受 | `python3 scripts/interop_pyspnego.py` | `acceptor : accepted` |
 | 14 | 独立实现生成的 MIC 被本库校验 | `moon test`（`src/ntlm/interop_mic_test.mbt`） | 通过；篡改 type 1 即失败 |
-| 15 | 持续集成 | GitHub Actions（仓库 Actions 页最新一次运行） | 20 个步骤全部 success |
+| 15 | 本库的签名应答被独立实现接受 | `moonsso answer`（pyspnego 发挑战） | `signed answer : accepted` |
+| 16 | 服务端首个 `NegTokenTarg` 带 `supportedMech` | `openssl asn1parse` 解析挑战 | `cont [1]` 内是 `1.3.6.1.4.1.311.2.2.10` |
+| 17 | 持续集成 | GitHub Actions（仓库 Actions 页最新一次运行） | 18 个步骤全部 success |
+
+## 0.3.1 复核修正
+
+第二轮审查逐条对照 MS-NLMP 与 RFC 4178 后改了若干处，均有测试或断言固定：
+
+| 问题 | 修正 |
+|---|---|
+| 置 `NEGOTIATE_VERSION` 时，Version 八字节仍是全零，不符合 MS-NLMP 2.2.1.1 的 major 0x0A / revision 0x0F | `encode_type1/2/3` 写入合法 Version，并补版本布局测试 |
+| 只带 `MsvAvTimestamp`、不带 `MsvAvFlags` 的挑战不会触发 MIC | `Type2::has_timestamp`；`requires_mic` 两个信号都读 |
+| 服务端首个 `NegTokenTarg` 缺 RFC 4178 要求的 `supportedMech` | `wrap_challenge` 带 1.3.6.1.4.1.311.2.2.10；`parse_neg_targ` 解析 `[1]` |
+| 模块根只导出 NTLM/SPNEGO，README 的 HTTP 示例实际需要额外导入 `src/http` | 根包导出 `Client`、`Server` 与头解析函数 |
+| `.bare()` 客户端收到 `Negotiate` 挑战时仍用 SPNEGO 回应 | 应答同时看客户端模式，补测试 |
+| CI 里的 type 2 样例 TargetInfo 少一个字节，EOL 不完整 | 换成 36 字节的合规样例，并断言 `av pairs : 32 bytes` |
 
 ## 关键证据
 
@@ -55,6 +70,23 @@ CI 用的工具链比本地新，这一点是有意的：0.1.0 时期本地看�
 `1.3.6.1.5.5.2` 是 SPNEGO 的机制 OID，出现在 `[APPLICATION 0]` 之后；
 `1.3.6.1.4.1.311.2.2.10` 是 NTLMSSP 的机制 OID，出现在 `NegTokenInit` 的
 `mechTypes` 里；`[2] OCTET STRING` 里是完整的 type 1 报文。
+
+服务端发回的 `NegTokenTarg` 用 `openssl asn1parse` 解析则是：
+
+```
+    0:d=0  hl=2 l= 121 cons: cont [ 1 ]
+    2:d=1  hl=2 l= 119 cons: SEQUENCE
+    4:d=2  hl=2 l=   3 cons: cont [ 0 ]
+    6:d=3  hl=2 l=   1 prim: ENUMERATED        :01
+    9:d=2  hl=2 l=  12 cons: cont [ 1 ]
+   11:d=3  hl=2 l=  10 prim: OBJECT            :1.3.6.1.4.1.311.2.2.10
+   23:d=2  hl=2 l=  98 cons: cont [ 2 ]
+   25:d=3  hl=2 l=  96 prim: OCTET STRING      [HEX DUMP]:4E544C4D53535000...
+```
+
+`ENUMERATED :01` 是 `accept-incomplete`；`cont [1]` 是 RFC 4178 要求 acceptor
+首个令牌携带的 `supportedMech`；`cont [2]` 里是 type 2。CI 对这三个字段都有
+断言。
 
 ### NTLMv2 响应与 blob 的独立复算
 
@@ -77,29 +109,40 @@ EOL + Reserved4」。0.2.0 的 blob 少写了 EOL，脚本会直接报结构错�
 
 ### 与另一份实现的互操作
 
-`src/ntlm/interop_test.mbt` 里那条 type 3 由 `node-ntlm-client` 生成，
-是本仓库唯一不是本项目产生的报文。测试断言用户名、域、工作站、标志位与
-`verify_response` 的结果；这条报文也证明解析器不是只跟自己的编码器和解。
+`src/ntlm/interop_test.mbt` 里那条 type 3 由 `node-ntlm-client` 生成。
+测试断言用户名、域、工作站、标志位与 `verify_response` 的结果；这条报文
+也证明解析器不是只跟自己的编码器和解。
 
 ### MIC 不由本项目自证
 
-这里有两处外部字节，方向相反：
+这里有三处外部字节，方向覆盖了生成与校验两端：
 
 - `src/ntlm/interop_mic_test.mbt`：pyspnego 0.13 针对带 `MsvAvFlags = 0x2`
   与 `MsvAvTimestamp` 的挑战生成的 type 3。测试要求 `verify_mic` 通过，并把
   type 1 改一个字节后必须失败。它的 MIC 落在 64 而不是 72，因为该实现没有
   置 `NEGOTIATE_VERSION`——这条同时锁住了「MIC 跟随可选 Version 字段」的
   规则。它也是 0.3.0 开发中先写错、后被这条夹具纠正的地方。
-- `scripts/interop_pyspnego.py`：反方向。本库生成 type 1 与 type 3，由
-  pyspnego 的纯 Python acceptor 校验。CI 每次提交都跑。
+- `scripts/interop_pyspnego.py` 的第一段：本库生成 type 1 与 type 3，由
+  pyspnego 的纯 Python acceptor 校验。
+- `scripts/interop_pyspnego.py` 的第二段：pyspnego 发挑战（带
+  `MsvAvTimestamp`），`moonsso answer` 自动签名后交回 pyspnego，由它完成
+  会话。CI 每次提交都跑这两段。
 
 ```
 type1 bytes      : 32
 type2 bytes      : 188
-server challenge : 75487dc437b8cffb
+server challenge : 75487dc437b8cffb        (每次运行随机)
+target name      : LAPTOP-8QLRM4PG
+av pairs         : 110 bytes
+type3 bytes      : 274
 acceptor         : accepted
+signed answer    : accepted
 result           : ok
 ```
+
+第一段是「本库 type 3 → pyspnego acceptor」；第二段是「pyspnego 发挑战（带
+`MsvAvTimestamp`）→ `moonsso answer` 自动签名 → pyspnego acceptor 完成」。
+两者的 type 1 都来自 `moonsso type1`，与该客户端实际发送的字节一致。
 
 ### 发布物在干净工程里
 
@@ -109,7 +152,7 @@ Registry index updated successfully
 Symbols updated successfully
 
 $ grep moonsso moon.mod
-  "Derk2006/moonsso@0.3.0",
+  "Derk2006/moonsso@0.3.1",
 
 $ moon test
 Total tests: 6, passed: 6, failed: 0.
@@ -120,7 +163,7 @@ Finished. moon: ran 3 tasks, now up to date
 
 那个工程只通过注册表安装，测试里用了根包导入、README 的示例代码、
 `Client`/`Server` 的完整会话、`wrap_init`/`unwrap`，以及一条对 blob 长度的
-断言。0.3.0 在该工程里 `moon test` 6 个测试通过、`moon check` 无警告。
+断言。0.3.1 在该工程里 `moon test` 6 个测试通过、`moon check` 无警告。
 
 ## 没有覆盖的范围
 

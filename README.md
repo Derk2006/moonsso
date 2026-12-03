@@ -23,14 +23,15 @@ challenge, and until now there was nothing in the ecosystem that could.
 - `wrap_init`, `wrap_response`, `wrap_targ`, `unwrap` — the SPNEGO wrapper from
   RFC 4178, both the `NegTokenInit` a client opens with and the `NegTokenTarg`
   both sides use afterwards. `unwrap` also takes a bare NTLM message.
-- `parse_neg_targ`, `NegState` — the `NegTokenTarg` fields: the four
-  `negState` values, the response token and `mechListMIC`.
+- `parse_neg_targ`, `NegState` — all four `NegTokenTarg` fields: `negState`,
+  `supportedMech`, the response token and `mechListMIC`. The server's first
+  token names NTLMSSP as RFC 4178 requires.
 - `Authorization` / `WWW-Authenticate` handling — several schemes in one
   header, quoted commas, case-insensitive scheme names.
 - `Client` and `Server` — the whole 401 → type 1 → type 2 → type 3 → 200
   conversation, in either scheme.
-- `moonsso` CLI — describe a challenge, build an answer, check one, show the
-  negotiation.
+- `moonsso` CLI — describe a challenge, build an answer, check one, answer a
+  real `WWW-Authenticate` value, show the negotiation.
 
 ## What it does not do
 
@@ -57,7 +58,8 @@ challenge, and until now there was nothing in the ecosystem that could.
 moon add Derk2006/moonsso
 ```
 
-Then import the module root:
+Then import the module root. It re-exports the wire format, the SPNEGO
+wrapper and the HTTP conversation:
 
 ```moonbit
 // moon.pkg
@@ -65,27 +67,36 @@ import {
   "Derk2006/moonsso" @moonsso,
 }
 
-// or, to pull in only the wire format:
+// or, to pull in only one layer:
 //   "Derk2006/moonsso/src/ntlm" @ntlm
-// or the conversation as well:
+//   "Derk2006/moonsso/src/spnego" @spnego
 //   "Derk2006/moonsso/src/http" @http
 ```
 
 ## HTTP
 
 ```moonbit
-let challenge : Bytes = b"\x01\x23\x45\x67\x89\xab\xcd\xef"
-let client = @http.Client::new("User", "Domain", "Password")
-let server = @http.Server::new("User", "Domain", "Password", challenge)
+fn conversation() -> Bool raise {
+  let challenge : Bytes = b"\x01\x23\x45\x67\x89\xab\xcd\xef"
+  let client = @moonsso.Client::new("User", "Domain", "Password")
+  let server = @moonsso.Server::new("User", "Domain", "Password", challenge)
 
-let first = client.start()                    // Authorization: Negotiate <type 1>
-let www = server.challenge_for(first)         // WWW-Authenticate: Negotiate <type 2>
-let answer = client.answer(www)               // Authorization: Negotiate <type 3>
-assert_true(server.accept(answer))            // true if the password is right
+  let first = client.start()                    // Authorization: Negotiate <type 1>
+  let www = server.challenge_for(first)         // WWW-Authenticate: Negotiate <type 2>
+  let answer = client.answer(www)               // Authorization: Negotiate <type 3>
+  server.accept(answer)                         // true if the password is right
+}
 ```
 
-The same code with `.bare()` speaks plain `NTLM` instead of `Negotiate`, and
-the client follows whichever scheme the server used.
+`Client::new` starts from a zero client challenge and timestamp so that a
+demo is reproducible. A real connection should pass fresh values —
+`Client::with_fixed_challenge(user, domain, password, eight_random_bytes,
+filetime)` — because the library does not read a clock or an entropy source
+(wasm-gc has neither in the standard library). The parameters are not a
+testing-only hook; they are how randomness enters the protocol.
+
+The same code with `.bare()` keeps the whole exchange on plain `NTLM`; the
+default client follows whichever scheme the server used.
 
 `moonsso negotiate` prints the exchange:
 
@@ -96,25 +107,30 @@ GET / HTTP/1.1
 WWW-Authenticate: Negotiate
 
 GET / HTTP/1.1
-Authorization: Negotiate YEAGBisGAQUFAqA2MDSgDjAMBgorBgEEAYI3AgIKoiIEIE5UTE1TU1AA...
+Authorization: Negotiate YEAGBisGAQUFAqA2MDSgDjAMBgorBgEEAYI3AgIKoiIEIE5UTE1TU1AAAQAAAAeCiAAAAAAAIAAAAAAAAAAgAAAA
 
 401 Unauthorized
-WWW-Authenticate: Negotiate oWswaaADCgEBomIEYE5UTE1TU1AAAgAAAAMAAwAMAAAAAYKIIAEjRWeJq83v...
+WWW-Authenticate: Negotiate oXkwd6ADCgEBoQwGCisGAQQBgjcCAgqiYgRgTlRMTVNTUAACAAAADAAMADAAAAABgoggASNFZ4mrze8AAAAAAAAAACQAJAA8AAAARABvAG0AYQBpAG4AAgAMAEQAbwBtAGEAaQBuAAEADABTAEUAUgBWAEUAUgAAAAAA
 
 GET / HTTP/1.1
-Authorization: Negotiate oYGtMIGqooGnBIGkTlRMTVNTUAADAAAAAAAAAFQAAABQAFAAVAAA...
+Authorization: Negotiate oYGxMIGuooGrBIGoTlRMTVNTUAADAAAAAAAAAFQAAABUAFQAVAAAAAwADABAAAAACAAIAEwAAAAAAAAAVAAAAAAAAACoAAAAB4KIAEQAbwBtAGEAaQBuAFUAcwBlAHIAOmnZuiG/HYEGKhytdhkLtgEBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAwARABvAG0AYQBpAG4AAQAMAFMARQBSAFYARQBSAAAAAAAAAAAA
 
 200 OK
 ```
 
+The second `WWW-Authenticate` is a `NegTokenTarg` with `negState`
+accept-incomplete (1), `supportedMech` 1.3.6.1.4.1.311.2.2.10 and the type 2
+message in `responseToken`.
+
 ## MIC
 
-A server asks for a message integrity code by setting `MsvAvFlags` bit 1 in the
-challenge. `Client::answer` reads the flag and signs on its own; a server that
-wants to check one calls `require_mic`:
+A server asks for a message integrity code by setting `MsvAvFlags` bit 1 in
+the challenge, or by sending an `MsvAvTimestamp` pair. MS-NLMP 3.1.5.1.2 gives
+both as signals, so `Client::answer` reads both and signs on its own; a server
+that wants to check one calls `require_mic`:
 
 ```moonbit
-let server = @http.Server::new("User", "Domain", "Password", challenge).require_mic()
+let server = @moonsso.Server::new("User", "Domain", "Password", challenge).require_mic()
 ```
 
 ```sh
@@ -126,14 +142,15 @@ The value is HMAC-MD5 over the negotiate message, the challenge and the
 authenticate message, keyed by the exported session key, with the MIC field
 zeroed while it is computed. Where the field sits depends on whether the
 optional Version field is present — at 64 without it, at 72 with it — so both
-are read, and the writer emits the layout the flags imply.
+are read, and the writer emits the layout the flags imply (and a Version field
+that passes MS-NLMP 2.2.1.1, rather than eight zero bytes).
 
 ## CLI
 
 Describe a challenge received in `WWW-Authenticate` (SPNEGO or bare):
 
 ```sh
-moonsso type2 "TlRMTVNTUAACAAAADAAMADAAAAABgoggASNFZ4mrze8..."
+moonsso type2 "TlRMTVNTUAACAAAADAAMADAAAAABgoggASNFZ4mrze8AAAAAAAAAACQAJAA8AAAARABPAE0AQQBJAE4AAgAMAEQATwBNAEEASQBOAAEADABTAEUAUgBWAEUAUgAAAAAA"
 ```
 
 ```
@@ -142,7 +159,7 @@ flags    : 0x20888201  UNICODE NTLM ALWAYS_SIGN EXTENDED_SESSION_SECURITY TARGET
 challenge: 0123456789abcdef
 target   : DOMAIN
 av pairs : 32 bytes
-target info (hex): 02000c0044004f004d00410049004e0001000c005300450052005600450052
+target info (hex): 02000c0044004f004d00410049004e0001000c00530045005200560045005200
 ```
 
 Build an answer:
@@ -155,9 +172,9 @@ moonsso respond --user User --domain Domain --password Password \
 ```
 
 ```
-ntlmv2 response: 59794363584165df50b9e420f52f23560101000000000000000000...
-type3 (base64):TlRMTVNTUAADAAAAGAAYAFQAAABPAE8AbAAAAAwADABAAAAACAAI...
-authorization : Negotiate oYGtMIGqooGnBIGkTlRMTVNTUAADAAAAAAAAAFQAAABQAFAA...
+ntlmv2 response: ef708ba61dcf311ac7d78604310b4f1f01010000000000000000000000000000aaaaaaaaaaaaaaaa0000000002000c0044004f004d00410049004e0001000c0053004500520056004500520000000000000000
+type3 (base64):TlRMTVNTUAADAAAAGAAYAFQAAABTAFMAbAAAAAwADABAAAAACAAIAEwAAAAAAAAAVAAAAAAAAAC/AAAAB4KIAEQAbwBtAGEAaQBuAFUAcwBlAHIAhsNQl6yc7BAlVHZKV8zMGaqqqqqqqqqq73CLph3PMRrH14YEMQtPHwEBAAAAAAAAAAAAAAAAAACqqqqqqqqqqgAAAAACAAwARABPAE0AQQBJAE4AAQAMAFMARQBSAFYARQBSAAAAAAAAAAA=
+authorization : Negotiate oYHIMIHFooHCBIG/TlRMTVNTUAADAAAAGAAYAFQAAABTAFMAbAAAAAwADABAAAAACAAIAEwAAAAAAAAAVAAAAAAAAAC/AAAAB4KIAEQAbwBtAGEAaQBuAFUAcwBlAHIAhsNQl6yc7BAlVHZKV8zMGaqqqqqqqqqq73CLph3PMRrH14YEMQtPHwEBAAAAAAAAAAAAAAAAAACqqqqqqqqqqgAAAAACAAwARABPAE0AQQBJAE4AAQAMAFMARQBSAFYARQBSAAAAAAAAAAA=
 ```
 
 Check one that arrived from a client, straight from the header:
@@ -165,11 +182,20 @@ Check one that arrived from a client, straight from the header:
 ```sh
 moonsso verify --user User --domain Domain --password Password \
     --challenge 0123456789abcdef \
-    --authorization "Negotiate oYGtMIGqooGnBIGkTlRMTVNTUAADAAAA..."
+    --authorization "Negotiate oYGxMIGuooGrBIGoTlRMTVNTUAADAAAAAAAAAFQAAABUAFQAVAAAAAwADABAAAAACAAIAEwAAAAAAAAAVAAAAAAAAACoAAAAB4KIAEQAbwBtAGEAaQBuAFUAcwBlAHIAOmnZuiG/HYEGKhytdhkLtgEBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAwARABvAG0AYQBpAG4AAQAMAFMARQBSAFYARQBSAAAAAAAAAAAA"
+```
+
+Answer a challenge that came from a real server, without writing a program:
+
+```sh
+moonsso answer --user User --domain Domain --password Password \
+    --www "Negotiate oXkwd6ADCgEBoQwGCisGAQQBgjcCAgqiYgRgTlRMTVNTUAACAAAADAAMADAAAAABgoggASNFZ4mrze8AAAAAAAAAACQAJAA8AAAARABvAG0AYQBpAG4AAgAMAEQAbwBtAGEAaQBuAAEADABTAEUAUgBWAEUAUgAAAAAA"
 ```
 
 `moonsso unwrap <token>` names the layers of any token and, for a type 2
-message, shows the challenge inside.
+message, shows the challenge inside. `answer` prints the full
+`Authorization` value and, when the challenge asks for one, the MIC it put in
+the message.
 
 ## Library
 
@@ -189,7 +215,7 @@ fn answer(type2 : Bytes, client_challenge : Bytes) -> Bytes raise {
 ```
 
 `token_from_header` takes the base64 text, not the whole header line. If all
-you have is a `WWW-Authenticate` value, `@http.parse_authorization(header)`
+you have is a `WWW-Authenticate` value, `@moonsso.parse_authorization(header)`
 splits off the scheme and hands you the bytes. `client_challenge` is eight
 bytes; use a fresh random value per connection. `make_blob`'s first argument
 is the Windows timestamp, `0UL` meaning "not recorded". The HTTP layer does
@@ -210,9 +236,9 @@ Tests are known-answer tests wherever a specification provides them:
 
 The wire format is additionally checked by replaying a type 3 message
 produced by a different implementation (`node-ntlm-client`) through
-`parse_type3` and `verify_response`. That fixture is the only byte string in
-the NTLM test suite this project did not produce itself, which is what makes
-it worth keeping.
+`parse_type3` and `verify_response`. That fixture and the pyspnego MIC fixture
+described below are the only byte strings in the NTLM test suite this project
+did not produce itself, which is what makes them worth keeping.
 
 The SPNEGO encoding is checked by `openssl asn1parse`, which parses the DER
 independently of this code: CI asserts that the OIDs `1.3.6.1.5.5.2` and
@@ -225,11 +251,13 @@ pair and insists on the full tail: AV pairs, an end-of-list pair, then the four
 reserved bytes. A blob that ends one field early fails the build instead of
 being accepted by our own verifier.
 
-`pyspnego` 0.13, an independent implementation, is used in both directions: its
-pure-Python acceptor has to accept the type 3 this library produces (run in CI
-by `scripts/interop_pyspnego.py`), and a type 3 it produces for a challenge
-that asks for a MIC has to pass `verify_mic`. A fixture from that second
-direction is pinned in `src/ntlm/interop_mic_test.mbt`.
+`pyspnego` 0.13, an independent implementation, is used in both directions:
+its pure-Python acceptor has to accept the type 3 this library produces, and
+it also has to accept a signed answer produced by `moonsso answer` from a
+challenge it issued itself (both run in CI by `scripts/interop_pyspnego.py`).
+In the other direction, a type 3 it produces for a challenge that asks for a
+MIC has to pass `verify_mic`; a fixture is pinned in
+`src/ntlm/interop_mic_test.mbt`.
 
 ```sh
 moon test
@@ -237,9 +265,11 @@ moon test
 
 ## Status
 
-0.3.0, December 2026. The client response, the server check, the MIC and the
+0.3.1, December 2026. The client response, the server check, the MIC and the
 HTTP conversation work in both SPNEGO and bare NTLM; the Kerberos half is the
-next milestone.
+next milestone. 0.3.1 is a review pass over 0.3.0: a valid Version field, the
+timestamp signal for MIC, `supportedMech` in the acceptor's first token, and
+the HTTP layer re-exported from the module root.
 
 ## License
 

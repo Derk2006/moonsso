@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.3.1
+
+- A message that sets `NEGOTIATE_VERSION` now carries a valid Version field
+  (major 0x0A, revision 0x0F). 0.3.0 reserved the eight bytes but left them
+  zero, which MS-NLMP 2.2.1.1 forbids. Type 1, type 2 and type 3 all follow it.
+- `requires_mic` also reads `MsvAvTimestamp`: MS-NLMP 3.1.5.1.2 treats the
+  timestamp as a request to sign, not only `MsvAvFlags` bit 1. A challenge
+  with a timestamp and no flag now gets a signed answer.
+- The acceptor's first `NegTokenTarg` carries `supportedMech`
+  (1.3.6.1.4.1.311.2.2.10), as RFC 4178 requires; `parse_neg_targ` reads
+  `[1]`, and `NegTarg::supported_mech` exposes it.
+- The module root re-exports `Client`, `Server` and the header helpers, so the
+  HTTP snippet in the README works with a single import.
+- `Client::answer` respects `.bare()`: a client that asked with plain NTLM
+  does not wrap its answer in SPNEGO just because the server did.
+- `moonsso answer --www <header>` builds the second `Authorization` value from
+  a real challenge, including the MIC, and CI runs it against pyspnego.
+- Length checks with explicit messages for a non-8-byte client challenge,
+  server challenge, and type 2 encoder; the CLI reports bad hex instead of
+  panicking. `--mic` no longer swallows the following option.
+- CI's type 2 sample had a 35-byte TargetInfo (a truncated end-of-list pair);
+  it is now the 36-byte form the protocol requires.
+
 ## 0.3.0
 
 - NTLM message integrity code: `compute_mic` and `verify_mic`, over the
