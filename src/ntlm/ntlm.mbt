@@ -7,12 +7,14 @@
 /// password, the v2 hash mixes in the uppercased user and the domain, and the
 /// response is HMAC-MD5 over the server challenge plus a client blob.
 
+///|
 /// NT hash: MD4 of the UTF-16LE password. This is the value a domain
 /// controller stores, so it must never be logged or written to disk.
 pub fn nt_hash(password : String) -> Bytes {
   @crypto.md4(@utf16.encode(password, endianness=Little))
 }
 
+///|
 /// NTLMv2 hash: HMAC-MD5 over `UPPER(user) + domain`, keyed by the NT hash.
 /// Both strings are UTF-16LE, and the user name is uppercased with the
 /// Unicode rules, not the ASCII ones.
@@ -24,19 +26,55 @@ pub fn ntlmv2_hash(user : String, domain : String, password : String) -> Bytes {
   @crypto.hmac_md5(nt_hash(password), identity)
 }
 
-/// The client blob that goes into an NTLMv2 response.
+///|
+/// Length of the AV pair sequence, excluding a terminating end-of-list pair.
 ///
-/// `timestamp` is Windows FILETIME (100 ns ticks since 1601-01-01), and
-/// `target_info` is the raw bytes from the server's type 2 message, including
-/// its terminating pair of zero bytes. Passing an already-terminated buffer is
-/// the caller's job because servers differ in whether the terminator is part
-/// of the advertised length.
+/// Pairs are walked by their own length fields, so a pair whose value happens
+/// to end in zero bytes (`MsvAvFlags = 0`, say) is not mistaken for the
+/// terminator. Truncated input is returned as-is; validating the server's
+/// target info is the server's job, not this function's.
+fn av_pairs_len(info : Bytes) -> Int {
+  let mut i = 0
+  while i + 4 <= info.length() {
+    let id = info[i].to_int() | (info[i + 1].to_int() << 8)
+    let len = info[i + 2].to_int() | (info[i + 3].to_int() << 8)
+    if id == 0 && len == 0 {
+      return i
+    }
+    i = i + 4 + len
+  }
+  info.length()
+}
+
+///|
+fn take_prefix(data : Bytes, n : Int) -> Bytes {
+  let out = FixedArray::make(n, b'\x00')
+  for i = 0; i < n; i = i + 1 {
+    out[i] = data[i]
+  }
+  FixedArray::unsafe_reinterpret_as_bytes(out)
+}
+
+///|
+/// The client blob from MS-NLMP 3.3.2: a 28-byte header, the server's target
+/// info, an end-of-list pair, and four reserved bytes.
+///
+/// `target_info` may arrive with or without its terminator; it is normalised
+/// here so callers can pass `Type2::av_pairs()` or the raw buffer from the
+/// wire and get the same blob either way.
 pub fn make_blob(
   timestamp : UInt64,
   client_challenge : Bytes,
   target_info : Bytes,
 ) -> Bytes {
-  let out = FixedArray::make(28 + target_info.length() + 4, b'\x00')
+  let pairs_len = av_pairs_len(target_info)
+  let pairs = if pairs_len == target_info.length() {
+    target_info
+  } else {
+    take_prefix(target_info, pairs_len)
+  }
+  // 28-byte header + AV pairs + 4-byte EOL + 4-byte Reserved4.
+  let out = FixedArray::make(28 + pairs.length() + 8, b'\x00')
   out[0] = b'\x01'
   out[1] = b'\x01'
   // Bytes 2..8 are reserved and stay zero.
@@ -47,14 +85,15 @@ pub fn make_blob(
     out[16 + i] = client_challenge[i]
   }
   // Bytes 24..28 are reserved and stay zero.
-  for i = 0; i < target_info.length(); i = i + 1 {
-    out[28 + i] = target_info[i]
+  for i = 0; i < pairs.length(); i = i + 1 {
+    out[28 + i] = pairs[i]
   }
-  // The final four bytes are Reserved4. `target_info` must arrive without its
-  // own terminating end-of-list pair; this is where the blob closes it.
+  // The end-of-list pair and Reserved4 are both four zero bytes, already
+  // there from the initialiser.
   FixedArray::unsafe_reinterpret_as_bytes(out)
 }
 
+///|
 /// NTLMv2 response: `HMAC-MD5(v2 hash, server challenge + blob) || blob`.
 pub fn ntlmv2_response(
   user : String,
@@ -70,6 +109,7 @@ pub fn ntlmv2_response(
   @crypto.concat(proof, blob)
 }
 
+///|
 /// LMv2 response: `HMAC-MD5(v2 hash, server challenge + client challenge) || client challenge`.
 /// Still sent by some clients for compatibility; it proves the same secret
 /// without protecting any payload.
@@ -89,6 +129,7 @@ pub fn lmv2_response(
   )
 }
 
+///|
 /// Session base key: HMAC-MD5 over the NT proof, keyed by the v2 hash.
 /// The key exchange in the type 3 message starts from this value.
 pub fn session_base_key(
@@ -100,6 +141,7 @@ pub fn session_base_key(
   @crypto.hmac_md5(ntlmv2_hash(user, domain, password), nt_proof)
 }
 
+///|
 /// Server-side check: recompute the proof over the blob the client sent and
 /// compare. Written for the local mock server and for the tests; a real
 /// deployment would do this against the stored NT hash instead of a password.
@@ -123,7 +165,10 @@ pub fn verify_response(
   }
   let expected = @crypto.hmac_md5(
     ntlmv2_hash(user, domain, password),
-    @crypto.concat(server_challenge, FixedArray::unsafe_reinterpret_as_bytes(blob)),
+    @crypto.concat(
+      server_challenge,
+      FixedArray::unsafe_reinterpret_as_bytes(blob),
+    ),
   )
   let mut same = true
   for i = 0; i < 16; i = i + 1 {

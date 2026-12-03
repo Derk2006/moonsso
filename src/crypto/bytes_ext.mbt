@@ -1,7 +1,7 @@
+///|
 /// Concatenation, and little-endian helpers shared by the protocol code.
 /// Kept here because the crypto package is the only one that builds buffers
 /// byte by byte.
-
 pub fn concat(left : Bytes, right : Bytes) -> Bytes {
   let out = FixedArray::make(left.length() + right.length(), b'\x00')
   for i = 0; i < left.length(); i = i + 1 {
@@ -13,13 +13,19 @@ pub fn concat(left : Bytes, right : Bytes) -> Bytes {
   FixedArray::unsafe_reinterpret_as_bytes(out)
 }
 
+///|
 /// Little-endian 64-bit write, used for FILETIME timestamps.
-pub fn write_u64le(out : FixedArray[Byte], offset : Int, value : UInt64) -> Unit {
+pub fn write_u64le(
+  out : FixedArray[Byte],
+  offset : Int,
+  value : UInt64,
+) -> Unit {
   for i = 0; i < 8; i = i + 1 {
     out[offset + i] = ((value >> (i * 8)) & 0xFFUL).to_byte()
   }
 }
 
+///|
 /// Little-endian 32-bit read, exposed for the message parsers.
 pub fn read_u32le(data : Bytes, offset : Int) -> UInt {
   data[offset].to_int().reinterpret_as_uint() |
@@ -28,6 +34,7 @@ pub fn read_u32le(data : Bytes, offset : Int) -> UInt {
   (data[offset + 3].to_int().reinterpret_as_uint() << 24)
 }
 
+///|
 /// 8 hex digits, for printing NTLM negotiation flags.
 pub fn hex_u32(value : UInt) -> String {
   let digits = "0123456789abcdef"

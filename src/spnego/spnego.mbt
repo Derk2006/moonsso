@@ -1,3 +1,4 @@
+///|
 /// SPNEGO (RFC 4178) as it is used in HTTP authentication: the ASN.1 wrapper
 /// that carries an NTLM token inside `Authorization: Negotiate`.
 ///
@@ -10,11 +11,13 @@
 /// Some servers skip SPNEGO entirely and put the NTLM message straight in the
 /// header. `unwrap` accepts both, because a client that cannot read what the
 /// server actually sent is not much of a client.
-
 const OID_SPNEGO : Bytes = b"\x2b\x06\x01\x05\x05\x02"
 // 1.3.6.1.4.1.311.2.2.10
+
+///|
 const OID_NTLMSSP : Bytes = b"\x2b\x06\x01\x04\x01\x82\x37\x02\x02\x0a"
 
+///|
 pub fn is_ntlmssp(token : Bytes) -> Bool {
   if token.length() < 8 {
     return false
@@ -29,6 +32,7 @@ pub fn is_ntlmssp(token : Bytes) -> Bool {
   same
 }
 
+///|
 /// A SPNEGO token starts with either the GSS application tag (0x60) or one of
 /// the NegotiationToken choice tags.
 pub fn is_spnego(token : Bytes) -> Bool {
@@ -39,6 +43,7 @@ pub fn is_spnego(token : Bytes) -> Bool {
   first == 0x60 || first == 0xA0 || first == 0xA1 || first == 0x30
 }
 
+///|
 fn copy_range(data : Bytes, start : Int, length : Int) -> Bytes {
   let out = FixedArray::make(length, b'\x00')
   for i = 0; i < length; i = i + 1 {
@@ -47,6 +52,7 @@ fn copy_range(data : Bytes, start : Int, length : Int) -> Bytes {
   FixedArray::unsafe_reinterpret_as_bytes(out)
 }
 
+///|
 /// The client's opening message: GSS-API wrapper around a NegTokenInit whose
 /// only offered mechanism is NTLMSSP.
 pub fn wrap_init(ntlm_token : Bytes) -> Bytes {
@@ -57,22 +63,28 @@ pub fn wrap_init(ntlm_token : Bytes) -> Bytes {
   tlv(0x60, @crypto.concat(oid(OID_SPNEGO), context(0, neg_init)))
 }
 
+///|
 /// A NegTokenTarg with no negState, which is what a client sends last.
 pub fn wrap_response(ntlm_token : Bytes) -> Bytes {
   tlv(0xA1, sequence(context(2, octet_string(ntlm_token))))
 }
 
+///|
 /// A NegTokenTarg carrying `negState` — a server uses
 /// 1 (accept-incomplete) with its challenge.
 pub fn wrap_response_state(ntlm_token : Bytes, state : Int) -> Bytes {
   tlv(
     0xA1,
     sequence(
-      @crypto.concat(context(0, enumerated(state)), context(2, octet_string(ntlm_token))),
+      @crypto.concat(
+        context(0, enumerated(state)),
+        context(2, octet_string(ntlm_token)),
+      ),
     ),
   )
 }
 
+///|
 fn find_token(data : Bytes, tlv_value : Tlv) -> Bytes raise DerError {
   // The content of [0]/[1] is a SEQUENCE; a bare 0x30 is that sequence already.
   let (at, length) = if tlv_value.tag() == 0x30 {
@@ -102,6 +114,7 @@ fn find_token(data : Bytes, tlv_value : Tlv) -> Bytes raise DerError {
   raise MissingToken
 }
 
+///|
 /// Pull the NTLM message out of whatever the peer sent: a bare NTLMSSP
 /// message, a GSS-wrapped NegTokenInit, or a NegTokenTarg.
 pub fn unwrap(token : Bytes) -> Bytes raise DerError {
@@ -127,6 +140,7 @@ pub fn unwrap(token : Bytes) -> Bytes raise DerError {
   find_token(token, outer)
 }
 
+///|
 /// A one-line description of a token, for the CLI and for error messages.
 pub fn describe(token : Bytes) -> String {
   if is_ntlmssp(token) {

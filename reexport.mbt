@@ -1,3 +1,4 @@
+///|
 /// Re-exports the NTLM API so that importing `Derk2006/moonsso` is enough for
 /// the common case; the `src/...` paths stay importable for finer control.
 pub using @ntlm {
@@ -20,6 +21,7 @@ pub using @ntlm {
   type Type3,
 }
 
+///|
 pub using @spnego {
   wrap_init,
   wrap_response,

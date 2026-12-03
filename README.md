@@ -1,8 +1,8 @@
-# moonsso
+# MoonSSO
 
 NTLMv2 for MoonBit: challenge-response authentication against Windows
 domains, written in MoonBit with no FFI and no dependencies outside the
-standard library.
+standard library. The package is published as `Derk2006/moonsso`.
 
 NTLM is the authentication scheme a lot of intranets still speak. A server
 that wants MoonBit on the inside of such a network has to answer a type 2
@@ -143,12 +143,27 @@ message, shows the challenge inside.
 ## Library
 
 ```moonbit
-let challenge = @moonsso.token_from_header(header_value)
-let msg = @moonsso.parse_type2(challenge)
-let blob = @moonsso.make_blob(0UL, client_challenge, msg.av_pairs())
-let response = @moonsso.ntlmv2_response("User", "Domain", "Password", msg.server_challenge(), blob)
-let type3 = @moonsso.encode_type3("User", "Domain", "WS01", lmv2, response, b"", flags)
+/// Build the type 3 message for a decoded type 2 token.
+fn answer(type2 : Bytes, client_challenge : Bytes) -> Bytes raise {
+  let msg = @moonsso.parse_type2(type2)
+  let blob = @moonsso.make_blob(0UL, client_challenge, msg.av_pairs())
+  let proof = @moonsso.ntlmv2_response(
+    "User", "Domain", "Password", msg.server_challenge(), blob,
+  )
+  let lmv2 = @moonsso.lmv2_response(
+    "User", "Domain", "Password", msg.server_challenge(), client_challenge,
+  )
+  @moonsso.encode_type3("User", "Domain", "WS01", lmv2, proof, b"", msg.flags())
+}
 ```
+
+`token_from_header` takes the base64 text, not the whole header line. If all
+you have is a `WWW-Authenticate` value, `@http.parse_authorization(header)`
+splits off the scheme and hands you the bytes. `client_challenge` is eight
+bytes; use a fresh random value per connection. `make_blob`'s first argument
+is the Windows timestamp, `0UL` meaning "not recorded". The HTTP layer does
+all of this for you; the snippet is here for callers that already own their
+request loop.
 
 ## Verification
 
@@ -174,13 +189,18 @@ independently of this code: CI asserts that the OIDs `1.3.6.1.5.5.2` and
 produced by the HTTP conversation is re-derived from MS-NLMP in Python, with a
 from-scratch MD4, and must match byte for byte.
 
+That script, `scripts/verify_ntlmv2.py`, also walks the client blob pair by
+pair and insists on the full tail: AV pairs, an end-of-list pair, then the four
+reserved bytes. A blob that ends one field early fails the build instead of
+being accepted by our own verifier.
+
 ```sh
 moon test
 ```
 
 ## Status
 
-0.2.0, December 2026. The client response, the server check and the HTTP
+0.2.1, December 2026. The client response, the server check and the HTTP
 conversation work in both SPNEGO and bare NTLM; the Kerberos half is the next
 milestone.
 

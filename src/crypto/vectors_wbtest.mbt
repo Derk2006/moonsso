@@ -1,6 +1,6 @@
+///|
 /// Known-answer tests. Every vector below is copied from the RFC that defines
 /// the algorithm, never from another implementation's output.
-
 test "md4: RFC 1320 test suite" {
   let cases : Array[(Bytes, String)] = [
     (b"", "31d6cfe0d16ae931b73c59d7e0c089c0"),
@@ -9,8 +9,7 @@ test "md4: RFC 1320 test suite" {
     (b"message digest", "d9130a8164549fe818874806e1c7014b"),
     (b"abcdefghijklmnopqrstuvwxyz", "d79e1c308aa5bbcdeea8ed63df412da9"),
     (
-      b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789",
-      "043f8582f241db351ce627e153e7f0e4",
+      b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789", "043f8582f241db351ce627e153e7f0e4",
     ),
     (
       b"12345678901234567890123456789012345678901234567890123456789012345678901234567890",
@@ -23,6 +22,7 @@ test "md4: RFC 1320 test suite" {
   }
 }
 
+///|
 test "md5: RFC 1321 test suite" {
   let cases : Array[(Bytes, String)] = [
     (b"", "d41d8cd98f00b204e9800998ecf8427e"),
@@ -31,8 +31,7 @@ test "md5: RFC 1321 test suite" {
     (b"message digest", "f96b697d7cb7938d525a2f31aaf161d0"),
     (b"abcdefghijklmnopqrstuvwxyz", "c3fcd3d76192e4007dfb496cca67e13b"),
     (
-      b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789",
-      "d174ab98d277d9f5a5611c2c9f419d9f",
+      b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789", "d174ab98d277d9f5a5611c2c9f419d9f",
     ),
     (
       b"12345678901234567890123456789012345678901234567890123456789012345678901234567890",
@@ -45,6 +44,7 @@ test "md5: RFC 1321 test suite" {
   }
 }
 
+///|
 test "hmac-md5: RFC 2202 vectors" {
   let key16 = Bytes::from_array(Array::make(16, (0x0B).to_byte()))
   assert_eq(
@@ -57,25 +57,32 @@ test "hmac-md5: RFC 2202 vectors" {
   )
   let key_aa = Bytes::from_array(Array::make(16, (0xAA).to_byte()))
   let data_dd = Bytes::from_array(Array::make(50, (0xDD).to_byte()))
-  assert_eq(to_hex(hmac_md5(key_aa, data_dd)), "56be34521d144c88dbb8c733f0e8b3f6")
+  assert_eq(
+    to_hex(hmac_md5(key_aa, data_dd)),
+    "56be34521d144c88dbb8c733f0e8b3f6",
+  )
   let long_key = Bytes::from_array(Array::make(80, (0xAA).to_byte()))
   assert_eq(
     to_hex(
       hmac_md5(
-        long_key,
-        b"Test Using Larger Than Block-Size Key - Hash Key First",
+        long_key, b"Test Using Larger Than Block-Size Key - Hash Key First",
       ),
     ),
     "6b1ab7fe4bd7bf8f0b62e6ce61b9d0cd",
   )
 }
 
+///|
 test "rc4: published keystream vectors" {
   assert_eq(to_hex(rc4(b"Key", b"Plaintext")), "bbf316e8d940af0ad3")
   assert_eq(to_hex(rc4(b"Wiki", b"pedia")), "1021bf0420")
-  assert_eq(to_hex(rc4(b"Secret", b"Attack at dawn")), "45a01f645fc35b383552544b9bf5")
+  assert_eq(
+    to_hex(rc4(b"Secret", b"Attack at dawn")),
+    "45a01f645fc35b383552544b9bf5",
+  )
 }
 
+///|
 test "rc4: applying twice restores the input" {
   let key = b"\x01\x02\x03\x04\x05"
   let message = b"the quick brown fox jumps over the lazy dog"

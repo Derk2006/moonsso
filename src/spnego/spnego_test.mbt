@@ -1,3 +1,4 @@
+///|
 /// Round-trip and rejection tests. The structural shape of the encoded bytes is
 /// checked independently in CI by `openssl asn1parse`, so these tests focus on
 /// what a round trip cannot prove on its own: the tags and the OIDs.
@@ -17,6 +18,7 @@ fn type1() -> Bytes {
   FixedArray::unsafe_reinterpret_as_bytes(out)
 }
 
+///|
 test "the fixture is a real type 1 message" {
   assert_eq(type1().length(), 32)
   assert_eq(
@@ -25,6 +27,7 @@ test "the fixture is a real type 1 message" {
   )
 }
 
+///|
 test "wrap_init puts the SPNEGO OID and the NTLMSSP OID in the right places" {
   let token = @spnego.wrap_init(type1())
   // 0x60: GSS-API InitialContextToken (application tag 0)
@@ -36,6 +39,7 @@ test "wrap_init puts the SPNEGO OID and the NTLMSSP OID in the right places" {
   assert_true(hex.contains("060a2b06010401823702020a"))
 }
 
+///|
 test "init round trips back to the NTLM message" {
   let token = @spnego.wrap_init(type1())
   assert_eq(@crypto.to_hex(@spnego.unwrap(token)), @crypto.to_hex(type1()))
@@ -43,12 +47,14 @@ test "init round trips back to the NTLM message" {
   assert_false(@spnego.is_ntlmssp(token))
 }
 
+///|
 test "a bare NTLM message needs no unwrapping" {
   assert_eq(@crypto.to_hex(@spnego.unwrap(type1())), @crypto.to_hex(type1()))
   assert_true(@spnego.is_ntlmssp(type1()))
   assert_false(@spnego.is_spnego(type1()))
 }
 
+///|
 test "server response carries negState and round trips" {
   let token = @spnego.wrap_response_state(type1(), 1)
   assert_eq(token[0].to_int(), 0xA1)
@@ -57,12 +63,14 @@ test "server response carries negState and round trips" {
   assert_eq(@crypto.to_hex(@spnego.unwrap(token)), @crypto.to_hex(type1()))
 }
 
+///|
 test "client response is a bare negtokenresp" {
   let token = @spnego.wrap_response(type1())
   assert_eq(token[0].to_int(), 0xA1)
   assert_eq(@crypto.to_hex(@spnego.unwrap(token)), @crypto.to_hex(type1()))
 }
 
+///|
 test "truncated and malformed tokens are rejected" {
   let full = @spnego.wrap_init(type1())
   let short = FixedArray::make(full.length() - 20, b'\x00')
@@ -86,8 +94,15 @@ test "truncated and malformed tokens are rejected" {
   assert_true(wrong_tag_rejected)
 }
 
+///|
 test "describe names the layer" {
   assert_eq(@spnego.describe(type1()), "ntlmssp message")
-  assert_eq(@spnego.describe(@spnego.wrap_init(type1())), "spnego initial context token")
-  assert_eq(@spnego.describe(@spnego.wrap_response(type1())), "spnego negtokenresp")
+  assert_eq(
+    @spnego.describe(@spnego.wrap_init(type1())),
+    "spnego initial context token",
+  )
+  assert_eq(
+    @spnego.describe(@spnego.wrap_response(type1())),
+    "spnego negtokenresp",
+  )
 }

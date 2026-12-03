@@ -1,3 +1,4 @@
+///|
 /// moonsso: NTLMv2 from the command line.
 ///
 ///   moonsso type2 <base64>                       describe a challenge message
@@ -9,13 +10,16 @@
 ///
 /// Hex is accepted with or without separators; base64 is what goes on the wire
 /// inside `WWW-Authenticate` and `Authorization`.
-
 fn usage() -> Unit {
   println("moonsso - NTLMv2 for MoonBit")
   println("")
   println("  moonsso type2 <base64>")
-  println("  moonsso respond --user U --domain D --password P --challenge <hex> [options]")
-  println("  moonsso verify  --user U --domain D --password P --challenge <hex> --type3 <base64>")
+  println(
+    "  moonsso respond --user U --domain D --password P --challenge <hex> [options]",
+  )
+  println(
+    "  moonsso verify  --user U --domain D --password P --challenge <hex> --type3 <base64>",
+  )
   println("  moonsso spnego  <type1-base64>")
   println("  moonsso unwrap  <token-base64>")
   println("  moonsso negotiate [--user U] [--domain D] [--password P]")
@@ -28,11 +32,13 @@ fn usage() -> Unit {
   println("  --workstation <name>       default empty")
 }
 
+///|
 fn fail(message : String) -> Unit raise {
   println("error: " + message)
   raise Failure(message)
 }
 
+///|
 fn hex_digit(c : Char) -> Int? {
   let v = c.to_int()
   if v >= 48 && v <= 57 {
@@ -47,6 +53,7 @@ fn hex_digit(c : Char) -> Int? {
   None
 }
 
+///|
 fn parse_hex(text : String) -> Bytes raise {
   let clean = StringBuilder()
   for i = 0; i < text.length(); i = i + 1 {
@@ -68,6 +75,7 @@ fn parse_hex(text : String) -> Bytes raise {
   FixedArray::unsafe_reinterpret_as_bytes(out)
 }
 
+///|
 fn parse_u64(text : String) -> UInt64 {
   let mut value = 0UL
   for i = 0; i < text.length(); i = i + 1 {
@@ -79,6 +87,7 @@ fn parse_u64(text : String) -> UInt64 {
   value
 }
 
+///|
 fn describe_flags(flags : UInt) -> String {
   let names : Array[(UInt, String)] = [
     (0x00000001U, "UNICODE"),
@@ -107,6 +116,7 @@ fn describe_flags(flags : UInt) -> String {
   out.to_string()
 }
 
+///|
 fn cmd_type2(arg : String) -> Unit raise {
   let bytes = @ntlm.token_from_header(arg)
   let wrapped = @spnego.is_spnego(bytes)
@@ -116,7 +126,12 @@ fn cmd_type2(arg : String) -> Unit raise {
     println("layer    : spnego (type 2 was wrapped)")
   }
   println("message  : challenge (2)")
-  println("flags    : 0x" + @crypto.hex_u32(msg.flags()) + "  " + describe_flags(msg.flags()))
+  println(
+    "flags    : 0x" +
+    @crypto.hex_u32(msg.flags()) +
+    "  " +
+    describe_flags(msg.flags()),
+  )
   println("challenge: " + @crypto.to_hex(msg.server_challenge()))
   let name = @utf16.decode_lossy(msg.target_name(), endianness=Little)
   println("target   : " + name)
@@ -124,6 +139,7 @@ fn cmd_type2(arg : String) -> Unit raise {
   println("target info (hex): " + @crypto.to_hex(msg.av_pairs()))
 }
 
+///|
 fn cmd_respond(args : Array[String]) -> Unit raise {
   let mut user = ""
   let mut domain = ""
@@ -164,7 +180,9 @@ fn cmd_respond(args : Array[String]) -> Unit raise {
   }
   let blob = @ntlm.make_blob(timestamp, client_challenge, target_info)
   let nt = @ntlm.ntlmv2_response(user, domain, password, challenge, blob)
-  let lm = @ntlm.lmv2_response(user, domain, password, challenge, client_challenge)
+  let lm = @ntlm.lmv2_response(
+    user, domain, password, challenge, client_challenge,
+  )
   let flags : UInt = 0x00000001U | 0x00000200U | 0x00008000U | 0x00080000U
   let type3 = @ntlm.encode_type3(user, domain, workstation, lm, nt, b"", flags)
   println("ntlmv2 response: " + @crypto.to_hex(nt))
@@ -177,6 +195,7 @@ fn cmd_respond(args : Array[String]) -> Unit raise {
   }
 }
 
+///|
 fn cmd_verify(args : Array[String]) -> Unit raise {
   let mut user = ""
   let mut domain = ""
@@ -216,11 +235,10 @@ fn cmd_verify(args : Array[String]) -> Unit raise {
   }
 }
 
+///|
 fn cmd_spnego(arg : String) -> Unit raise {
   let type1 = @ntlm.token_from_header(arg)
-  let is_type1 = try {
-    @ntlm.message_type(type1) == 1
-  } catch {
+  let is_type1 = try @ntlm.message_type(type1) == 1 catch {
     _ => false
   }
   if !is_type1 {
@@ -231,11 +249,18 @@ fn cmd_spnego(arg : String) -> Unit raise {
   println("spnego (hex)   : " + @crypto.to_hex(wrapped))
 }
 
+///|
 fn cmd_unwrap(arg : String) -> Unit raise {
   let token = @ntlm.token_from_header(arg)
   println("outer    : " + @spnego.describe(token))
   let bare = @spnego.unwrap(token)
-  println("inner    : " + @spnego.describe(bare) + " (" + bare.length().to_string() + " bytes)")
+  println(
+    "inner    : " +
+    @spnego.describe(bare) +
+    " (" +
+    bare.length().to_string() +
+    " bytes)",
+  )
   let kind = @ntlm.message_type(bare)
   println("type     : " + kind.to_string())
   if kind == 2 {
@@ -244,6 +269,7 @@ fn cmd_unwrap(arg : String) -> Unit raise {
   }
 }
 
+///|
 fn cmd_negotiate(args : Array[String]) -> Unit raise {
   let mut user = "User"
   let mut domain = "Domain"
@@ -286,6 +312,7 @@ fn cmd_negotiate(args : Array[String]) -> Unit raise {
   }
 }
 
+///|
 fn main {
   let argv = @env.args()
   // argv[0] is the interpreter on some backends and the program name on

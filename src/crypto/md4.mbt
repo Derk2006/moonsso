@@ -4,23 +4,28 @@
 /// first thing the authentication code needs. Kept in its own package because
 /// MD4 is also what RC4-HMAC uses inside Kerberos.
 
+///|
 /// Rotate a 32-bit word left by `n` bits.
 fn rotl(x : UInt, n : Int) -> UInt {
   (x << n) | (x >> (32 - n))
 }
 
+///|
 fn f(x : UInt, y : UInt, z : UInt) -> UInt {
   (x & y) | ((x ^ 0xFFFFFFFFU) & z)
 }
 
+///|
 fn g(x : UInt, y : UInt, z : UInt) -> UInt {
   (x & y) | (x & z) | (y & z)
 }
 
+///|
 fn h(x : UInt, y : UInt, z : UInt) -> UInt {
   x ^ y ^ z
 }
 
+///|
 fn write_u32le(out : FixedArray[Byte], offset : Int, value : UInt) -> Unit {
   out[offset] = (value & 0xFF).to_byte()
   out[offset + 1] = ((value >> 8) & 0xFF).to_byte()
@@ -28,6 +33,7 @@ fn write_u32le(out : FixedArray[Byte], offset : Int, value : UInt) -> Unit {
   out[offset + 3] = ((value >> 24) & 0xFF).to_byte()
 }
 
+///|
 /// Pad the message the way MD4 wants: 0x80, zeros, then the bit length as a
 /// little-endian 64-bit integer. The result is always a multiple of 64 bytes.
 pub fn pad(data : Bytes) -> Bytes {
@@ -45,6 +51,7 @@ pub fn pad(data : Bytes) -> Bytes {
   FixedArray::unsafe_reinterpret_as_bytes(out)
 }
 
+///|
 fn compress(state : FixedArray[UInt], block : Bytes, offset : Int) -> Unit {
   let x = FixedArray::make(16, 0U)
   for i = 0; i < 16; i = i + 1 {
@@ -66,7 +73,7 @@ fn compress(state : FixedArray[UInt], block : Bytes, offset : Int) -> Unit {
   }
   // Round 2: G, k = 0,4,8,12,1,5,9,13,..., shifts 3, 5, 9, 13.
   for i = 0; i < 16; i = i + 1 {
-    let k = (i % 4) * 4 + i / 4
+    let k = i % 4 * 4 + i / 4
     let s = [3, 5, 9, 13][i % 4]
     match i % 4 {
       0 => a = rotl(a + g(b, c, d) + x[k] + 0x5A827999U, s)
@@ -92,6 +99,7 @@ fn compress(state : FixedArray[UInt], block : Bytes, offset : Int) -> Unit {
   state[3] = state[3] + d
 }
 
+///|
 /// MD4 digest, 16 bytes.
 pub fn md4(data : Bytes) -> Bytes {
   let state = FixedArray::make(4, 0U)
@@ -113,6 +121,7 @@ pub fn md4(data : Bytes) -> Bytes {
   FixedArray::unsafe_reinterpret_as_bytes(out)
 }
 
+///|
 /// Lowercase hex, for test vectors and for the CLI's debug output.
 pub fn to_hex(data : Bytes) -> String {
   let digits = "0123456789abcdef"

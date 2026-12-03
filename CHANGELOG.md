@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.1
+
+- Fix the client blob in `make_blob`: it now carries the AV pairs' end-of-list
+  pair *and* the four reserved bytes, as MS-NLMP 3.3.2 requires. 0.2.0 wrote
+  only one four-byte block at the end, so the blob was four bytes short and an
+  end-of-list pair was missing.
+- Target info is walked pair by pair instead of "are the last four bytes
+  zero", so a final AV pair whose value is zero (`MsvAvFlags = 0`) is no longer
+  mistaken for the terminator. `av_pairs()` uses the same walk.
+- `make_blob` accepts target info with or without its terminator.
+- CI runs `scripts/verify_ntlmv2.py`, which checks the blob structure and
+  re-derives the proof independently of this code.
+
 ## 0.2.0
 
 - SPNEGO (RFC 4178): `NegTokenInit` and `NegTokenTarg` encoding, `unwrap`

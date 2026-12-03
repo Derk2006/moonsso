@@ -1,4 +1,4 @@
 import {
-  "Derk2006/moonsso/src/ntlm" @ntlm,
-  "Derk2006/moonsso/src/spnego" @spnego,
+  "Derk2006/moonsso/src/ntlm",
+  "Derk2006/moonsso/src/spnego",
 }

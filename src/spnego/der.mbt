@@ -1,7 +1,7 @@
+///|
 /// Just enough DER to read and write the two SPNEGO structures that carry an
 /// NTLM token. Definite lengths only, which is what every implementation sends;
 /// BER's indefinite form is rejected rather than guessed at.
-
 pub suberror DerError {
   Truncated(Int)
   BadTag(Int, Int)
@@ -9,6 +9,7 @@ pub suberror DerError {
   MissingToken
 }
 
+///|
 fn length_bytes(length : Int) -> Bytes {
   if length < 0x80 {
     let out = FixedArray::make(1, b'\x00')
@@ -36,39 +37,49 @@ fn length_bytes(length : Int) -> Bytes {
   FixedArray::unsafe_reinterpret_as_bytes(out)
 }
 
+///|
 /// Tag, then length, then content.
 pub fn tlv(tag : Int, content : Bytes) -> Bytes {
   let head = FixedArray::make(1, b'\x00')
   head[0] = (tag & 0xFF).to_byte()
   @crypto.concat(
-    @crypto.concat(FixedArray::unsafe_reinterpret_as_bytes(head), length_bytes(content.length())),
+    @crypto.concat(
+      FixedArray::unsafe_reinterpret_as_bytes(head),
+      length_bytes(content.length()),
+    ),
     content,
   )
 }
 
+///|
 pub fn sequence(content : Bytes) -> Bytes {
   tlv(0x30, content)
 }
 
+///|
 pub fn octet_string(content : Bytes) -> Bytes {
   tlv(0x04, content)
 }
 
+///|
 pub fn enumerated(value : Int) -> Bytes {
   let out = FixedArray::make(1, b'\x00')
   out[0] = (value & 0xFF).to_byte()
   tlv(0x0A, FixedArray::unsafe_reinterpret_as_bytes(out))
 }
 
+///|
 /// `[n]` in constructed form, which is what every SPNEGO field uses.
 pub fn context(n : Int, content : Bytes) -> Bytes {
   tlv(0xA0 | (n & 0x1F), content)
 }
 
+///|
 pub fn oid(raw : Bytes) -> Bytes {
   tlv(0x06, raw)
 }
 
+///|
 pub struct Tlv {
   tag : Int
   /// Offset of the first content byte.
@@ -76,18 +87,22 @@ pub struct Tlv {
   length : Int
 }
 
+///|
 pub fn Tlv::tag(self : Tlv) -> Int {
   self.tag
 }
 
+///|
 pub fn Tlv::content(self : Tlv) -> Int {
   self.content
 }
 
+///|
 pub fn Tlv::length(self : Tlv) -> Int {
   self.length
 }
 
+///|
 /// Read one element header at `at`. The content itself is not copied; callers
 /// slice it out when they need it.
 pub fn read_tlv(data : Bytes, at : Int) -> Tlv raise DerError {
@@ -112,12 +127,17 @@ pub fn read_tlv(data : Bytes, at : Int) -> Tlv raise DerError {
     if at + 5 > data.length() {
       raise Truncated(at + 5)
     }
-    (5, (data[at + 2].to_int() << 16) | (data[at + 3].to_int() << 8) | data[at + 4].to_int())
+    (
+      5,
+      (data[at + 2].to_int() << 16) |
+      (data[at + 3].to_int() << 8) |
+      data[at + 4].to_int(),
+    )
   } else {
     raise BadLength(first)
   }
   if at + header + length > data.length() {
     raise Truncated(at + header + length)
   }
-  { tag: tag, content: at + header, length: length }
+  { tag, content: at + header, length, }
 }
