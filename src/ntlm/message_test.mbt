@@ -72,3 +72,55 @@ test "truncated messages are rejected, not guessed at" {
   }
   assert_true(rejected)
 }
+
+///|
+test "a broken signature is rejected" {
+  let wire = @ntlm.encode_type2(flags_all, server_challenge, b"", b"")
+  let bytes = FixedArray::make(wire.length(), b'\x00')
+  for i = 0; i < wire.length(); i = i + 1 {
+    bytes[i] = wire[i]
+  }
+  bytes[1] = b'X'
+  let mut rejected = false
+  try {
+    let _ = @ntlm.parse_type2(FixedArray::unsafe_reinterpret_as_bytes(bytes))
+  } catch {
+    _ => rejected = true
+  }
+  assert_true(rejected)
+}
+
+///|
+test "a message of the wrong type is rejected" {
+  let type1 = @ntlm.encode_type1(flags_all)
+  let mut rejected = false
+  try {
+    let _ = @ntlm.parse_type2(type1)
+  } catch {
+    _ => rejected = true
+  }
+  assert_true(rejected)
+}
+
+///|
+test "a security buffer pointing past the end is rejected" {
+  let info = b"\x02\x00\x0c\x00D\x00O\x00M\x00A\x00I\x00N\x00"
+  let wire = @ntlm.encode_type2(flags_all, server_challenge, b"", info)
+  let bytes = FixedArray::make(wire.length(), b'\x00')
+  for i = 0; i < wire.length(); i = i + 1 {
+    bytes[i] = wire[i]
+  }
+  // The target-info buffer offset lives at 44..48. Point it far past the end
+  // of the message: the length is still plausible, so only a bounds check
+  // catches this.
+  for i = 0; i < 4; i = i + 1 {
+    bytes[44 + i] = b'\xff'
+  }
+  let mut rejected = false
+  try {
+    let _ = @ntlm.parse_type2(FixedArray::unsafe_reinterpret_as_bytes(bytes))
+  } catch {
+    _ => rejected = true
+  }
+  assert_true(rejected)
+}
