@@ -30,7 +30,7 @@ CI 用的工具链比本地新，这一点是有意的：0.1.0 时期本地看�
 | 8 | SPNEGO 可被独立解析器读懂 | `openssl asn1parse` 解析 `moonsso spnego` 的输出 | 见下方结构 |
 | 9 | HTTP 会话走到 200 | `moonsso negotiate` | 2 条 `Authorization`、1 条 `WWW-Authenticate`、`200 OK` |
 | 10 | 会话里的 proof 可独立复算 | `python3 scripts/verify_ntlmv2.py <negotiate-output>` | `result         : ok` |
-| 11 | 发布物在空工程可用 | 新建工程 + `moon add Derk2006/moonsso` + `moon test` | `Total tests: 6, passed: 6, failed: 0` |
+| 11 | 发布物在空工程可用 | 新建工程 + `moon add Derk2006/moonsso` + `moon test` | `Total tests: 7, passed: 7, failed: 0` |
 | 12 | 要求 MIC 的挑战能签名并校验 | `moonsso negotiate --mic` | 打印 16 字节 MIC，`200 OK` |
 | 13 | 本库的应答被独立实现接受 | `python3 scripts/interop_pyspnego.py` | `acceptor : accepted` |
 | 14 | 独立实现生成的 MIC 被本库校验 | `moon test`（`src/ntlm/interop_mic_test.mbt`） | 通过；篡改 type 1 即失败 |
@@ -155,15 +155,16 @@ $ grep moonsso moon.mod
   "Derk2006/moonsso@0.3.1",
 
 $ moon test
-Total tests: 6, passed: 6, failed: 0.
+Total tests: 7, passed: 7, failed: 0.
 
 $ moon check
 Finished. moon: ran 3 tasks, now up to date
 ```
 
-那个工程只通过注册表安装，测试里用了根包导入、README 的示例代码、
-`Client`/`Server` 的完整会话、`wrap_init`/`unwrap`，以及一条对 blob 长度的
-断言。0.3.1 在该工程里 `moon test` 6 个测试通过、`moon check` 无警告。
+那个工程只通过注册表安装，测试里用了根包导入、HTTP 完整会话、`require_mic`
+的签名应答、`supportedMech`、Version 布局、`wrap_init`/`unwrap`，以及一条
+对 blob 长度的断言。0.3.1 在该工程里 `moon test` 7 个测试通过、`moon check`
+无警告。
 
 ## 没有覆盖的范围
 
