@@ -30,8 +30,8 @@ CI 用的工具链比本地新，这一点是有意的：0.1.0 时期本地看�
 | 8 | SPNEGO 可被独立解析器读懂 | `openssl asn1parse` 解析 `moonsso spnego` 的输出 | 见下方结构 |
 | 9 | HTTP 会话走到 200 | `moonsso negotiate` | 2 条 `Authorization`、1 条 `WWW-Authenticate`、`200 OK` |
 | 10 | 会话里的 proof 可独立复算 | `python3 scripts/verify_ntlmv2.py <negotiate-output>` | `result         : ok` |
-| 11 | 发布物在空工程可用 | 新建工程 + `moon add Derk2006/moonsso` + `moon test` | `Total tests: 5, passed: 5, failed: 0` |
-| 12 | 持续集成 | GitHub Actions | 见下方 run |
+| 11 | 发布物在空工程可用 | 新建工程 + `moon add Derk2006/moonsso` + `moon test` | `Total tests: 6, passed: 6, failed: 0` |
+| 12 | 持续集成 | GitHub Actions run `47016714820` | 18 个步骤全部 success |
 
 ## 关键证据
 
@@ -82,14 +82,22 @@ EOL + Reserved4」。0.2.0 的 blob 少写了 EOL，脚本会直接报结构错�
 
 ```
 $ moon add Derk2006/moonsso
-Using cached Derk2006/moonsso@0.2.1
+Registry index updated successfully
+Symbols updated successfully
+
+$ grep moonsso moon.mod
+  "Derk2006/moonsso@0.2.1",
 
 $ moon test
-Total tests: 5, passed: 5, failed: 0.
+Total tests: 6, passed: 6, failed: 0.
+
+$ moon check
+Finished. moon: ran 3 tasks, now up to date
 ```
 
 那个工程只通过注册表安装，测试里用了根包导入、README 的示例代码、
-`Client`/`Server` 的完整会话，以及 `wrap_init`/`unwrap`。
+`Client`/`Server` 的完整会话、`wrap_init`/`unwrap`，以及一条对 blob 长度的
+断言——最后这条能区分 0.2.0 和 0.2.1。
 
 ## 没有覆盖的范围
 
