@@ -8,12 +8,15 @@ let client_challenge : Bytes = b"\xaa\xaa\xaa\xaa\xaa\xaa\xaa\xaa"
 let target_info : Bytes = b"\x02\x00\x0c\x00\x44\x00\x4f\x00\x4d\x00\x41\x00\x49\x00\x4e\x00\x01\x00\x0c\x00\x53\x00\x45\x00\x52\x00\x56\x00\x45\x00\x52\x00"
 
 test "nt hash of Password" {
-  assert_eq(@crypto.to_hex(nt_hash("Password")), "a4f49c406510bdcab6824ee7c30fd852")
+  assert_eq(
+    @crypto.to_hex(@ntlm.nt_hash("Password")),
+    "a4f49c406510bdcab6824ee7c30fd852",
+  )
 }
 
 test "ntlmv2 hash of User in Domain" {
   assert_eq(
-    @crypto.to_hex(ntlmv2_hash("User", "Domain", "Password")),
+    @crypto.to_hex(@ntlm.ntlmv2_hash("User", "Domain", "Password")),
     "0c868a403bfd7a93a3001ef22ef02e3f",
   )
 }
@@ -21,14 +24,16 @@ test "ntlmv2 hash of User in Domain" {
 test "lmv2 response" {
   assert_eq(
     @crypto.to_hex(
-      lmv2_response("User", "Domain", "Password", server_challenge, client_challenge),
+      @ntlm.lmv2_response(
+        "User", "Domain", "Password", server_challenge, client_challenge,
+      ),
     ),
     "86c35097ac9cec102554764a57cccc19aaaaaaaaaaaaaaaa",
   )
 }
 
 test "blob follows the layout in 3.3.2" {
-  let blob = make_blob(0UL, client_challenge, target_info)
+  let blob = @ntlm.make_blob(0UL, client_challenge, target_info)
   assert_eq(blob.length(), 28 + target_info.length() + 4)
   assert_eq(blob[0].to_int(), 1)
   assert_eq(blob[1].to_int(), 1)
@@ -47,7 +52,7 @@ test "blob follows the layout in 3.3.2" {
 
 test "blob carries the timestamp little-endian" {
   let stamp = 0x01D31E2C1B2A3C00UL
-  let blob = make_blob(stamp, client_challenge, target_info)
+  let blob = @ntlm.make_blob(stamp, client_challenge, target_info)
   let mut rebuilt = 0UL
   for i = 0; i < 8; i = i + 1 {
     rebuilt = rebuilt | (blob[8 + i].to_int().to_uint64() << (i * 8))
@@ -56,14 +61,20 @@ test "blob carries the timestamp little-endian" {
 }
 
 test "response is the proof followed by the blob" {
-  let blob = make_blob(0UL, client_challenge, target_info)
-  let response = ntlmv2_response(
+  let blob = @ntlm.make_blob(0UL, client_challenge, target_info)
+  let response = @ntlm.ntlmv2_response(
     "User", "Domain", "Password", server_challenge, blob,
   )
   assert_eq(response.length(), 16 + blob.length())
   for i = 0; i < blob.length(); i = i + 1 {
     assert_eq(response[16 + i].to_int(), blob[i].to_int())
   }
-  assert_true(verify_response("User", "Domain", "Password", server_challenge, response))
-  assert_false(verify_response("User", "Domain", "wrong", server_challenge, response))
+  assert_true(
+    @ntlm.verify_response(
+      "User", "Domain", "Password", server_challenge, response,
+    ),
+  )
+  assert_false(
+    @ntlm.verify_response("User", "Domain", "wrong", server_challenge, response),
+  )
 }

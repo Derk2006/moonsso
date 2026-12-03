@@ -8,16 +8,16 @@
 /// message, which is the point of the test.
 
 test "type 3 from an independent client is accepted" {
-  let wire = token_from_header(
+  let wire = @ntlm.token_from_header(
     "TlRMTVNTUAADAAAAGAAYAEAAAABUAFQAWAAAAAwADACsAAAAFgAWALgAAAAIAAgAzgAAAAAAAAAAAAAAAYKIIDAyKxjnXXOjogNyTH/f4gqF+gcQhi9aJQkHlfcsgVMfkGMHk/8UjlIBAQAAAAAAAJADUWd1gt0BhfoHEIYvWiUAAAAAAgAMAEQATwBNAEEASQBOAAEADABTAEUAUgBWAEUAUgAAAAAAAAAAAEQATwBNAEEASQBOAEQAbwBtAGEAaQBuAFwAVQBzAGUAcgBXAFMAMAAxAA",
   )
-  let parsed = parse_type3(wire)
+  let parsed = @ntlm.parse_type3(wire)
   assert_eq(parsed.user(), "Domain\\User")
   assert_eq(parsed.domain(), "DOMAIN")
   assert_eq(parsed.workstation(), "WS01")
   assert_eq(@crypto.hex_u32(parsed.flags()), "20888201")
   assert_true(
-    verify_response(
+    @ntlm.verify_response(
       "Domain\\User", "DOMAIN", "Password", b"\x01\x23\x45\x67\x89\xab\xcd\xef",
       parsed.nt_response(),
     ),
