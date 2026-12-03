@@ -92,8 +92,9 @@ fn conversation() -> Bool raise {
 demo is reproducible. A real connection should pass fresh values —
 `Client::with_fixed_challenge(user, domain, password, eight_random_bytes,
 filetime)` — because the library does not read a clock or an entropy source
-(wasm-gc has neither in the standard library). The parameters are not a
-testing-only hook; they are how randomness enters the protocol.
+(the wasm-gc backend has no entropy source in the standard library). The
+parameters are not a testing-only hook; they are how randomness enters the
+protocol.
 
 The same code with `.bare()` keeps the whole exchange on plain `NTLM`; the
 default client follows whichever scheme the server used.
