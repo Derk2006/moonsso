@@ -31,7 +31,7 @@ CI 用的工具链比本地新，这一点是有意的：0.1.0 时期本地看�
 | 9 | HTTP 会话走到 200 | `moonsso negotiate` | 2 条 `Authorization`、1 条 `WWW-Authenticate`、`200 OK` |
 | 10 | 会话里的 proof 可独立复算 | `python3 scripts/verify_ntlmv2.py <negotiate-output>` | `result         : ok` |
 | 11 | 发布物在空工程可用 | 新建工程 + `moon add Derk2006/moonsso` + `moon test` | `Total tests: 6, passed: 6, failed: 0` |
-| 12 | 持续集成 | GitHub Actions run `47016714820` | 18 个步骤全部 success |
+| 12 | 持续集成 | GitHub Actions run `47017209990`（commit `f28a5b2`） | 18 个步骤全部 success |
 
 ## 关键证据
 
