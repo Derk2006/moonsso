@@ -65,6 +65,7 @@ import {
 ## HTTP
 
 ```moonbit
+let challenge : Bytes = b"\x01\x23\x45\x67\x89\xab\xcd\xef"
 let client = @http.Client::new("User", "Domain", "Password")
 let server = @http.Server::new("User", "Domain", "Password", challenge)
 
