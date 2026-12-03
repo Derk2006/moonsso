@@ -106,3 +106,40 @@ test "describe names the layer" {
     "spnego negtokenresp",
   )
 }
+
+///|
+test "a NegTokenTarg carries negState and mechListMIC" {
+  let token = b"NTLMSSP\x00\x03\x00\x00\x00"
+  let mic = b"\xde\xad\xbe\xef"
+  let wire = @spnego.wrap_targ(token, Some(@spnego.AcceptIncomplete), Some(mic))
+  let parsed = @spnego.parse_neg_targ(wire)
+  match parsed.state() {
+    Some(state) => assert_eq(state.to_int(), 1)
+    None => assert_true(false)
+  }
+  match parsed.response_token() {
+    Some(value) => assert_eq(value.length(), token.length())
+    None => assert_true(false)
+  }
+  match parsed.mech_list_mic() {
+    Some(value) => assert_eq(value.length(), 4)
+    None => assert_true(false)
+  }
+  // The NTLM token is still reachable through the old entry point.
+  assert_eq(@spnego.unwrap(wire).length(), token.length())
+}
+
+///|
+test "request-mic and reject survive the round trip" {
+  let token = b"NTLMSSP\x00\x01\x00\x00\x00"
+  let wire = @spnego.wrap_targ(token, Some(@spnego.RequestMic), None)
+  match @spnego.parse_neg_targ(wire).state() {
+    Some(state) => assert_eq(state.to_int(), 3)
+    None => assert_true(false)
+  }
+  let rejected = @spnego.wrap_targ(token, Some(@spnego.Rejected), None)
+  match @spnego.parse_neg_targ(rejected).state() {
+    Some(state) => assert_eq(state.to_int(), 2)
+    None => assert_true(false)
+  }
+}

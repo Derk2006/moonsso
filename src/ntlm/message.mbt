@@ -159,6 +159,36 @@ pub fn Type2::av_pairs(self : Type2) -> Bytes {
 }
 
 ///|
+/// `MsvAvFlags` (AV id 6) from the challenge, or 0 when the server sent none.
+///
+/// Bit 1 of the value tells the client to put a MIC in the authenticate
+/// message; a server that sets it and then reads the field is the only way
+/// this code path is exercised in practice.
+pub fn Type2::av_flags(self : Type2) -> UInt {
+  let info = self.target_info
+  let mut at = 0
+  let mut flags = 0U
+  while at + 4 <= info.length() {
+    let id = info[at].to_int() | (info[at + 1].to_int() << 8)
+    let len = info[at + 2].to_int() | (info[at + 3].to_int() << 8)
+    if id == 0 {
+      break
+    }
+    if id == 6 && len == 4 && at + 8 <= info.length() {
+      flags = @crypto.read_u32le(info, at + 4)
+    }
+    at = at + 4 + len
+  }
+  flags
+}
+
+///|
+/// Whether the challenge asks for a MIC in the authenticate message.
+pub fn Type2::requires_mic(self : Type2) -> Bool {
+  (self.av_flags() & 0x2U) != 0U
+}
+
+///|
 /// Build a challenge message, used by the mock server and by the tests.
 pub fn encode_type2(
   flags : UInt,
@@ -200,6 +230,7 @@ pub struct Type3 {
   domain : String
   user : String
   workstation : String
+  mic : Bytes
 }
 
 ///|
@@ -218,8 +249,36 @@ pub fn parse_type3(data : Bytes) -> Type3 raise MessageError {
   let (dom_len, dom_off) = read_sec_buffer(data, 28)
   let (user_len, user_off) = read_sec_buffer(data, 36)
   let (ws_len, ws_off) = read_sec_buffer(data, 44)
+  let (sk_len, sk_off) = read_sec_buffer(data, 52)
+  // Whether a MIC is present cannot be read from a flag: the field has no
+  // length of its own. Where the payload starts decides it — 64 without a
+  // Version field, 72 with Version only, 88 with Version and MIC. Any empty
+  // security buffer is skipped, since servers leave its offset at the end of
+  // the payload and it would otherwise look like the start of it.
+  let mut first = data.length()
+  if lm_len > 0 && lm_off < first {
+    first = lm_off
+  }
+  if nt_len > 0 && nt_off < first {
+    first = nt_off
+  }
+  if dom_len > 0 && dom_off < first {
+    first = dom_off
+  }
+  if user_len > 0 && user_off < first {
+    first = user_off
+  }
+  if ws_len > 0 && ws_off < first {
+    first = ws_off
+  }
+  if sk_len > 0 && sk_off < first {
+    first = sk_off
+  }
+  let flags = @crypto.read_u32le(data, 60)
+  let has_version = (flags & 0x02000000U) != 0U
+  let mic_at = if has_version { 72 } else { 64 }
   {
-    flags: @crypto.read_u32le(data, 60),
+    flags,
     lm_response: if lm_len == 0 {
       b""
     } else {
@@ -233,6 +292,11 @@ pub fn parse_type3(data : Bytes) -> Type3 raise MessageError {
     domain: decode_utf16(slice(data, dom_off, dom_len)),
     user: decode_utf16(slice(data, user_off, user_len)),
     workstation: decode_utf16(slice(data, ws_off, ws_len)),
+    mic: if first >= mic_at + 16 {
+      slice(data, mic_at, 16)
+    } else {
+      b""
+    },
   }
 }
 
@@ -272,6 +336,12 @@ pub fn Type3::flags(self : Type3) -> UInt {
 }
 
 ///|
+/// The MIC carried by this message, or empty when it carries none.
+pub fn Type3::mic(self : Type3) -> Bytes {
+  self.mic
+}
+
+///|
 /// Build a type 3 message. `session_key` may be empty: without
 /// NEGOTIATE_KEY_EXCH the field is unused, and every server this project has
 /// been tried against accepts an empty one.
@@ -284,10 +354,43 @@ pub fn encode_type3(
   session_key : Bytes,
   flags : UInt,
 ) -> Bytes {
+  encode_type3_with_mic(
+    user, domain, workstation, lm_response, nt_response, session_key, flags, b"",
+  )
+}
+
+///|
+/// Build an authenticate message, optionally carrying a MIC.
+///
+/// MS-NLMP 2.2.1.3 puts an eight-byte Version field and then a sixteen-byte
+/// MIC between NegotiateFlags and the payload. Both are optional, but a
+/// message that carries a MIC has to carry the Version field before it,
+/// otherwise the MIC lands at 64 and the server reads it as the tail of the
+/// Version. Passing 16 bytes here writes both and starts the payload at 88;
+/// passing an empty value writes neither. Any other length is treated as
+/// "no MIC" — the caller has nothing valid to say at that size.
+pub fn encode_type3_with_mic(
+  user : String,
+  domain : String,
+  workstation : String,
+  lm_response : Bytes,
+  nt_response : Bytes,
+  session_key : Bytes,
+  flags : UInt,
+  mic : Bytes,
+) -> Bytes {
   let dom = @utf16.encode(domain, endianness=Little)
   let usr = @utf16.encode(user, endianness=Little)
   let ws = @utf16.encode(workstation, endianness=Little)
-  let header = 64
+  let has_mic = mic.length() == 16
+  // NEGOTIATE_VERSION is optional and independent of the MIC. When it is set,
+  // the eight-byte Version field sits before the MIC; when it is clear the MIC
+  // follows NegotiateFlags directly. MS-NLMP 2.2.1.3 lists both as optional,
+  // so the header length is four combinations, not two.
+  let has_version = (flags & 0x02000000U) != 0U
+  let header = 64 +
+    (if has_version { 8 } else { 0 }) +
+    (if has_mic { 16 } else { 0 })
   let total = header +
     dom.length() +
     usr.length() +
@@ -314,6 +417,12 @@ pub fn encode_type3(
   write_sec_buffer(out, 52, session_key.length(), offset)
   for i = 0; i < 4; i = i + 1 {
     out[60 + i] = ((flags >> (i * 8)) & 0xFF).to_byte()
+  }
+  if has_mic {
+    let mic_at = header - 16
+    for i = 0; i < 16; i = i + 1 {
+      out[mic_at + i] = mic[i]
+    }
   }
   let mut at = header
   for i = 0; i < dom.length(); i = i + 1 {

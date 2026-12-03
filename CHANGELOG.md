@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.3.0
+
+- NTLM message integrity code: `compute_mic` and `verify_mic`, over the
+  negotiate message, the challenge and the authenticate message, keyed by the
+  exported session key.
+- `Type2::av_flags` and `Type2::requires_mic` read `MsvAvFlags` bit 1, which is
+  how a server asks for the MIC.
+- `encode_type3_with_mic` and `Type3::mic`. The MIC follows the optional
+  Version field, so it sits at 64 when NEGOTIATE_VERSION is clear and at 72
+  when it is set; both layouts are read.
+- `Client::answer` signs when the challenge asks for it, and
+  `Server::require_mic` makes `Server::accept` check the MIC instead of
+  ignoring it.
+- `NegState` (`accept-completed`, `accept-incomplete`, `rejected`,
+  `request-mic`), `parse_neg_targ`, and `wrap_targ`, which can carry a
+  `mechListMIC`.
+- `moonsso negotiate --mic` prints the signed exchange; `moonsso type1` prints
+  the opening message.
+- Interoperability with pyspnego 0.13: its acceptor must accept this client's
+  answer (`scripts/interop_pyspnego.py`, run in CI), and a MIC-bearing
+  authenticate message it produces is pinned as a fixture that `verify_mic`
+  must accept.
+
 ## 0.2.1
 
 - Fix the client blob in `make_blob`: it now carries the AV pairs' end-of-list

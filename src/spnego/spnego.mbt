@@ -162,3 +162,139 @@ pub fn describe(token : Bytes) -> String {
     "unknown"
   }
 }
+
+///|
+/// The four values `negState` can take (RFC 4178 section 4.2.2). A server
+/// sends `accept-incomplete` while it still expects a token, `request-mic`
+/// when it wants a `mechListMIC` before it will finish, and `accept-completed`
+/// on the last message.
+pub(all) enum NegState {
+  AcceptCompleted
+  AcceptIncomplete
+  Rejected
+  RequestMic
+}
+
+///|
+pub fn NegState::to_int(self : NegState) -> Int {
+  match self {
+    AcceptCompleted => 0
+    AcceptIncomplete => 1
+    Rejected => 2
+    RequestMic => 3
+  }
+}
+
+///|
+pub fn NegState::from_int(value : Int) -> NegState? {
+  match value {
+    0 => Some(AcceptCompleted)
+    1 => Some(AcceptIncomplete)
+    2 => Some(Rejected)
+    3 => Some(RequestMic)
+    _ => None
+  }
+}
+
+///|
+/// The fields of a `NegTokenTarg` that matter over HTTP.
+pub struct NegTarg {
+  state : NegState?
+  response_token : Bytes?
+  mech_list_mic : Bytes?
+}
+
+///|
+pub fn NegTarg::state(self : NegTarg) -> NegState? {
+  self.state
+}
+
+///|
+pub fn NegTarg::response_token(self : NegTarg) -> Bytes? {
+  self.response_token
+}
+
+///|
+pub fn NegTarg::mech_list_mic(self : NegTarg) -> Bytes? {
+  self.mech_list_mic
+}
+
+///|
+/// Parse a `NegTokenTarg`, either with its `[1]` wrapper or as the bare
+/// SEQUENCE some stacks emit. Unknown context tags are skipped rather than
+/// rejected: a peer may add fields this code does not model.
+pub fn parse_neg_targ(token : Bytes) -> NegTarg raise DerError {
+  if token.length() < 2 {
+    raise Truncated(token.length())
+  }
+  let outer = read_tlv(token, 0)
+  let (at, length) = if outer.tag() == 0xA1 {
+    let inner = read_tlv(token, outer.content())
+    if inner.tag() != 0x30 {
+      raise BadTag(inner.tag(), 0x30)
+    }
+    (inner.content(), inner.length())
+  } else if outer.tag() == 0x30 {
+    (outer.content(), outer.length())
+  } else {
+    raise BadTag(outer.tag(), 0xA1)
+  }
+  let end = at + length
+  let mut cursor = at
+  let mut state : NegState? = None
+  let mut response : Bytes? = None
+  let mut mic : Bytes? = None
+  while cursor < end {
+    let field = read_tlv(token, cursor)
+    match field.tag() {
+      0xA0 =>
+        if field.length() > 0 {
+          let value = read_tlv(token, field.content())
+          if value.tag() == 0x0A && value.length() > 0 {
+            state = NegState::from_int(token[value.content()].to_int())
+          }
+        }
+      0xA2 => {
+        let value = read_tlv(token, field.content())
+        if value.tag() == 0x04 {
+          response = Some(copy_range(token, value.content(), value.length()))
+        }
+      }
+      0xA3 => {
+        let value = read_tlv(token, field.content())
+        if value.tag() == 0x04 {
+          mic = Some(copy_range(token, value.content(), value.length()))
+        }
+      }
+      _ => ()
+    }
+    cursor = field.content() + field.length()
+  }
+  { state, response_token: response, mech_list_mic: mic, }
+}
+
+///|
+/// A `NegTokenTarg` with a state and, when the server asked for one, a
+/// `mechListMIC`.
+///
+/// The MIC is carried, not computed: RFC 4178 ties it to the GSS mechanism's
+/// own key and to the DER of the offered mechanism list, and getting that
+/// wrong is worse than saying so. The NTLM message MIC inside the token is a
+/// different value, and that one is computed and verified in `src/ntlm`.
+pub fn wrap_targ(
+  ntlm_token : Bytes,
+  state : NegState?,
+  mech_list_mic : Bytes?,
+) -> Bytes {
+  let mut content = b""
+  match state {
+    Some(s) => content = context(0, enumerated(s.to_int()))
+    None => ()
+  }
+  content = @crypto.concat(content, context(2, octet_string(ntlm_token)))
+  match mech_list_mic {
+    Some(m) => content = @crypto.concat(content, context(3, octet_string(m)))
+    None => ()
+  }
+  tlv(0xA1, sequence(content))
+}

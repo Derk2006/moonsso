@@ -13,6 +13,7 @@
 fn usage() -> Unit {
   println("moonsso - NTLMv2 for MoonBit")
   println("")
+  println("  moonsso type1")
   println("  moonsso type2 <base64>")
   println(
     "  moonsso respond --user U --domain D --password P --challenge <hex> [options]",
@@ -274,20 +275,23 @@ fn cmd_negotiate(args : Array[String]) -> Unit raise {
   let mut user = "User"
   let mut domain = "Domain"
   let mut password = "Password"
+  let mut mic = false
   let mut i = 0
-  while i + 1 < args.length() {
+  while i < args.length() {
     match args[i] {
-      "--user" => user = args[i + 1]
-      "--domain" => domain = args[i + 1]
-      "--password" => password = args[i + 1]
+      "--user" => if i + 1 < args.length() { user = args[i + 1] }
+      "--domain" => if i + 1 < args.length() { domain = args[i + 1] }
+      "--password" => if i + 1 < args.length() { password = args[i + 1] }
+      "--mic" => mic = true
       _ => ()
     }
     i = i + 2
   }
   let client = @http.Client::new(user, domain, password)
-  let server = @http.Server::new(
+  let plain = @http.Server::new(
     user, domain, password, b"\x01\x23\x45\x67\x89\xab\xcd\xef",
   )
+  let server = if mic { plain.require_mic() } else { plain }
   println("GET / HTTP/1.1")
   println("")
   println("401 Unauthorized")
@@ -305,6 +309,13 @@ fn cmd_negotiate(args : Array[String]) -> Unit raise {
   println("GET / HTTP/1.1")
   println("Authorization: " + answer)
   println("")
+  let bare = @spnego.unwrap(@http.parse_authorization(answer).token())
+  let signed = @ntlm.parse_type3(bare)
+  if signed.mic().length() == 16 {
+    println("message  : authenticate (3) with a 16-byte MIC")
+    println("MIC      : " + @crypto.to_hex(signed.mic()))
+    println("")
+  }
   if server.accept(answer) {
     println("200 OK")
   } else {
@@ -320,7 +331,8 @@ fn main {
   let mut at = -1
   let mut i = 0
   while i < argv.length() && at < 0 {
-    if argv[i] == "type2" ||
+    if argv[i] == "type1" ||
+      argv[i] == "type2" ||
       argv[i] == "respond" ||
       argv[i] == "verify" ||
       argv[i] == "spnego" ||
@@ -343,6 +355,7 @@ fn main {
   }
   try {
     match command {
+      "type1" => println(@ntlm.token_to_header(@ntlm.encode_type1(0x20888201U)))
       "type2" => cmd_type2(rest[0])
       "respond" => cmd_respond(rest)
       "verify" => cmd_verify(rest)

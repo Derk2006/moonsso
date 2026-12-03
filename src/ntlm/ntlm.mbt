@@ -142,6 +142,69 @@ pub fn session_base_key(
 }
 
 ///|
+/// MIC over the three messages, keyed by the exported session key.
+///
+/// MS-NLMP 3.1.5.1.2: the HMAC covers NEGOTIATE, CHALLENGE and AUTHENTICATE,
+/// and the MIC field inside AUTHENTICATE is zero while it is computed. The
+/// caller passes the message already in that state; `encode_type3_with_mic`
+/// with an empty MIC produces exactly such a message.
+pub fn compute_mic(
+  session_key : Bytes,
+  type1 : Bytes,
+  type2 : Bytes,
+  type3 : Bytes,
+) -> Bytes {
+  @crypto.hmac_md5(
+    session_key,
+    @crypto.concat(type1, @crypto.concat(type2, type3)),
+  )
+}
+
+///|
+/// Check the MIC a client put in its authenticate message.
+///
+/// The session key is the exported session key: the session base key when no
+/// key exchange was negotiated, which is the only mode this library drives.
+pub fn verify_mic(
+  session_key : Bytes,
+  type1 : Bytes,
+  type2 : Bytes,
+  type3 : Bytes,
+) -> Bool {
+  if type3.length() < 80 {
+    return false
+  }
+  // Where the MIC sits depends on whether the optional Version field is
+  // present, which the negotiate flags say. A client that sets neither
+  // VERSION nor MIC looks identical up to byte 64, so both facts are needed.
+  let flags = @crypto.read_u32le(type3, 60)
+  let mic_at = if (flags & 0x02000000U) != 0U { 72 } else { 64 }
+  if type3.length() < mic_at + 16 {
+    return false
+  }
+  let zeroed = FixedArray::make(type3.length(), b'\x00')
+  for i = 0; i < type3.length(); i = i + 1 {
+    zeroed[i] = type3[i]
+  }
+  for i = 0; i < 16; i = i + 1 {
+    zeroed[mic_at + i] = b'\x00'
+  }
+  let expected = compute_mic(
+    session_key,
+    type1,
+    type2,
+    FixedArray::unsafe_reinterpret_as_bytes(zeroed),
+  )
+  let mut same = true
+  for i = 0; i < 16; i = i + 1 {
+    if type3[mic_at + i] != expected[i] {
+      same = false
+    }
+  }
+  same
+}
+
+///|
 /// Server-side check: recompute the proof over the blob the client sent and
 /// compare. Written for the local mock server and for the tests; a real
 /// deployment would do this against the stored NT hash instead of a password.

@@ -97,3 +97,44 @@ test "the scheme is matched case-insensitively" {
   assert_eq(scheme_of(challenge), "Negotiate")
   assert_true(server.accept(client.answer(challenge)))
 }
+
+///|
+test "a server that requires a MIC accepts a client that signs" {
+  let server = @http.Server::new("User", "Domain", "Password", CHALLENGE).require_mic()
+  let client = @http.Client::with_fixed_challenge(
+    "User", "Domain", "Password", b"\xbb\xbb\xbb\xbb\xbb\xbb\xbb\xbb", 0UL,
+  )
+  let first = client.start()
+  let challenge = server.challenge_for(first)
+  let answer = client.answer(challenge)
+  assert_true(server.accept(answer))
+}
+
+///|
+test "a client that ignores the MIC request is rejected" {
+  let server = @http.Server::new("User", "Domain", "Password", CHALLENGE).require_mic()
+  let client = @http.Client::with_fixed_challenge(
+    "User", "Domain", "Password", b"\xbb\xbb\xbb\xbb\xbb\xbb\xbb\xbb", 0UL,
+  )
+  let first = client.start()
+  let challenge = server.challenge_for(first)
+  let answer = client.answer(challenge)
+  // Rebuild the same answer without a MIC: the proof stays valid, so only the
+  // MIC check can tell the two apart.
+  let type3 = @spnego.unwrap(@http.parse_authorization(answer).token())
+  let parsed = @ntlm.parse_type3(type3)
+  let unsigned = @ntlm.encode_type3(
+    "User",
+    "Domain",
+    "",
+    b"",
+    parsed.nt_response(),
+    b"",
+    parsed.flags(),
+  )
+  let header = @http.authorization_header(
+    "Negotiate",
+    @spnego.wrap_response(unsigned),
+  )
+  assert_false(server.accept(header))
+}

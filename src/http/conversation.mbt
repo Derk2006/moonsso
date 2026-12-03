@@ -27,13 +27,56 @@ fn utf16(text : String) -> Bytes {
 }
 
 ///|
+fn u32le(value : UInt) -> Bytes {
+  let out = FixedArray::make(4, b'\x00')
+  for i = 0; i < 4; i = i + 1 {
+    out[i] = ((value >> (i * 8)) & 0xFFU).to_byte()
+  }
+  FixedArray::unsafe_reinterpret_as_bytes(out)
+}
+
+///|
+fn u64le(value : UInt64) -> Bytes {
+  let out = FixedArray::make(8, b'\x00')
+  for i = 0; i < 8; i = i + 1 {
+    out[i] = ((value >> (i * 8)) & 0xFFUL).to_byte()
+  }
+  FixedArray::unsafe_reinterpret_as_bytes(out)
+}
+
+///|
 /// Target info as a Windows server sends it: the domain and the machine name,
-/// then the end-of-list pair.
-fn target_info(domain : String, computer : String) -> Bytes {
-  @crypto.concat(
-    @crypto.concat(av_pair(2, utf16(domain)), av_pair(1, utf16(computer))),
-    b"\x00\x00\x00\x00",
+/// then the end-of-list pair. A server that wants a MIC adds `MsvAvFlags` with
+/// bit 1 set and a timestamp — a timestamp alone is enough to make most
+/// clients sign, and Windows servers send it for the same reason.
+fn target_info(
+  domain : String,
+  computer : String,
+  mic_required : Bool,
+  timestamp : UInt64,
+) -> Bytes {
+  let base = @crypto.concat(
+    av_pair(2, utf16(domain)),
+    av_pair(1, utf16(computer)),
   )
+  let signed = if mic_required {
+    @crypto.concat(
+      @crypto.concat(base, av_pair(6, u32le(2U))),
+      av_pair(7, u64le(timestamp)),
+    )
+  } else {
+    base
+  }
+  @crypto.concat(signed, b"\x00\x00\x00\x00")
+}
+
+///|
+fn first16(data : Bytes) -> Bytes {
+  let out = FixedArray::make(16, b'\x00')
+  for i = 0; i < 16; i = i + 1 {
+    out[i] = data[i]
+  }
+  FixedArray::unsafe_reinterpret_as_bytes(out)
 }
 
 ///|
@@ -133,15 +176,53 @@ pub fn Client::answer(self : Client, www_authenticate : String) -> String raise 
     msg.server_challenge(),
     blob,
   )
-  let type3 = @ntlm.encode_type3(
-    self.user,
-    self.domain,
-    self.workstation,
-    b"",
-    nt,
-    b"",
-    self.flags,
-  )
+  let type3 = if msg.requires_mic() {
+    // The MIC covers the negotiate message, the challenge and the answer, with
+    // the MIC field itself zero while it is computed.
+    let zero_mic = b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+    let unsigned = @ntlm.encode_type3_with_mic(
+      self.user,
+      self.domain,
+      self.workstation,
+      b"",
+      nt,
+      b"",
+      self.flags,
+      zero_mic,
+    )
+    let key = @ntlm.session_base_key(
+      self.user,
+      self.domain,
+      self.password,
+      first16(nt),
+    )
+    let mic = @ntlm.compute_mic(
+      key,
+      @ntlm.encode_type1(self.flags),
+      bare,
+      unsigned,
+    )
+    @ntlm.encode_type3_with_mic(
+      self.user,
+      self.domain,
+      self.workstation,
+      b"",
+      nt,
+      b"",
+      self.flags,
+      mic,
+    )
+  } else {
+    @ntlm.encode_type3(
+      self.user,
+      self.domain,
+      self.workstation,
+      b"",
+      nt,
+      b"",
+      self.flags,
+    )
+  }
   if same_scheme(challenge.scheme(), "Negotiate") {
     authorization_header("Negotiate", @spnego.wrap_response(type3))
   } else {
@@ -157,6 +238,9 @@ pub struct Server {
   challenge : Bytes
   target_domain : String
   computer : String
+  mic_required : Bool
+  mut last_type1 : Bytes
+  mut last_type2 : Bytes
 }
 
 ///|
@@ -175,6 +259,26 @@ pub fn Server::new(
     challenge,
     target_domain: domain,
     computer: "SERVER",
+    mic_required: false,
+    last_type1: b"",
+    last_type2: b"",
+  }
+}
+
+///|
+/// Ask the client for a MIC. The challenge then carries `MsvAvFlags = 0x2` and
+/// a timestamp, and `accept` checks the field instead of ignoring it.
+pub fn Server::require_mic(self : Server) -> Server {
+  {
+    user: self.user,
+    domain: self.domain,
+    password: self.password,
+    challenge: self.challenge,
+    target_domain: self.target_domain,
+    computer: self.computer,
+    mic_required: true,
+    last_type1: b"",
+    last_type2: b"",
   }
 }
 
@@ -186,12 +290,14 @@ pub fn Server::challenge_for(
   authorization : String,
 ) -> String raise {
   let request = parse_authorization(authorization)
+  self.last_type1 = @spnego.unwrap(request.token())
   let type2 = @ntlm.encode_type2(
     SERVER_FLAGS,
     self.challenge,
     utf16(self.target_domain),
-    target_info(self.target_domain, self.computer),
+    target_info(self.target_domain, self.computer, self.mic_required, 0UL),
   )
+  self.last_type2 = type2
   if same_scheme(request.scheme(), "Negotiate") {
     challenge_header_with_token(
       "Negotiate",
@@ -208,11 +314,24 @@ pub fn Server::accept(self : Server, authorization : String) -> Bool raise {
   let request = parse_authorization(authorization)
   let bare = @spnego.unwrap(request.token())
   let msg = @ntlm.parse_type3(bare)
-  @ntlm.verify_response(
+  let proof_ok = @ntlm.verify_response(
     self.user,
     self.domain,
     self.password,
     self.challenge,
     msg.nt_response(),
   )
+  if !proof_ok {
+    return false
+  }
+  if self.mic_required {
+    let key = @ntlm.session_base_key(
+      self.user,
+      self.domain,
+      self.password,
+      first16(msg.nt_response()),
+    )
+    return @ntlm.verify_mic(key, self.last_type1, self.last_type2, bare)
+  }
+  true
 }

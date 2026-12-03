@@ -18,9 +18,13 @@ challenge, and until now there was nothing in the ecosystem that could.
   format, with security buffers bounds-checked.
 - `verify_response` — the server side: recompute the proof over the blob the
   client sent and compare.
-- `wrap_init`, `wrap_response`, `unwrap` — the SPNEGO wrapper from RFC 4178,
-  both the `NegTokenInit` a client opens with and the `NegTokenTarg` both
-  sides use afterwards. `unwrap` also takes a bare NTLM message.
+- `compute_mic`, `verify_mic` — the message integrity code over the three
+  messages, placed where the optional Version field says it goes.
+- `wrap_init`, `wrap_response`, `wrap_targ`, `unwrap` — the SPNEGO wrapper from
+  RFC 4178, both the `NegTokenInit` a client opens with and the `NegTokenTarg`
+  both sides use afterwards. `unwrap` also takes a bare NTLM message.
+- `parse_neg_targ`, `NegState` — the `NegTokenTarg` fields: the four
+  `negState` values, the response token and `mechListMIC`.
 - `Authorization` / `WWW-Authenticate` handling — several schemes in one
   header, quoted commas, case-insensitive scheme names.
 - `Client` and `Server` — the whole 401 → type 1 → type 2 → type 3 → 200
@@ -36,6 +40,11 @@ challenge, and until now there was nothing in the ecosystem that could.
   HMAC-MD5 that RC4-HMAC needs, which is why it is laid out this way.
 - **Message signing and sealing.** RC4 is implemented because the protocol
   uses it, not because it should be used for anything new.
+- **Computing `mechListMIC`.** The field is parsed and can be carried through,
+  but RFC 4178 derives it from the GSS mechanism's exported key and the DER of
+  the offered mechanism list. That key negotiation is not implemented, so this
+  library does not invent a value for it. The NTLM MIC inside the token is a
+  different value, and that one is computed and checked.
 - **Transport security.** NTLM authenticates a client to a server. It does not
   encrypt the channel and does not replace TLS.
 - **Sockets.** The HTTP layer works on header values, not on connections. What
@@ -97,6 +106,27 @@ Authorization: Negotiate oYGtMIGqooGnBIGkTlRMTVNTUAADAAAAAAAAAFQAAABQAFAAVAAA...
 
 200 OK
 ```
+
+## MIC
+
+A server asks for a message integrity code by setting `MsvAvFlags` bit 1 in the
+challenge. `Client::answer` reads the flag and signs on its own; a server that
+wants to check one calls `require_mic`:
+
+```moonbit
+let server = @http.Server::new("User", "Domain", "Password", challenge).require_mic()
+```
+
+```sh
+moonsso negotiate        # no MIC: the challenge does not ask for one
+moonsso negotiate --mic  # the challenge asks, the answer carries 16 bytes
+```
+
+The value is HMAC-MD5 over the negotiate message, the challenge and the
+authenticate message, keyed by the exported session key, with the MIC field
+zeroed while it is computed. Where the field sits depends on whether the
+optional Version field is present — at 64 without it, at 72 with it — so both
+are read, and the writer emits the layout the flags imply.
 
 ## CLI
 
@@ -195,15 +225,21 @@ pair and insists on the full tail: AV pairs, an end-of-list pair, then the four
 reserved bytes. A blob that ends one field early fails the build instead of
 being accepted by our own verifier.
 
+`pyspnego` 0.13, an independent implementation, is used in both directions: its
+pure-Python acceptor has to accept the type 3 this library produces (run in CI
+by `scripts/interop_pyspnego.py`), and a type 3 it produces for a challenge
+that asks for a MIC has to pass `verify_mic`. A fixture from that second
+direction is pinned in `src/ntlm/interop_mic_test.mbt`.
+
 ```sh
 moon test
 ```
 
 ## Status
 
-0.2.1, December 2026. The client response, the server check and the HTTP
-conversation work in both SPNEGO and bare NTLM; the Kerberos half is the next
-milestone.
+0.3.0, December 2026. The client response, the server check, the MIC and the
+HTTP conversation work in both SPNEGO and bare NTLM; the Kerberos half is the
+next milestone.
 
 ## License
 
