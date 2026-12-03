@@ -85,6 +85,19 @@ test "a challenge without MsvAvFlags does not ask for a MIC" {
 }
 
 ///|
+test "a timestamp alone asks for a MIC" {
+  // MsvAvTimestamp (id 7, eight bytes) with no MsvAvFlags: MS-NLMP 3.1.5.1.2
+  // still expects the answer to be signed, so the flag cannot be the only
+  // signal this client reads.
+  let info = b"\x02\x00\x0c\x00D\x00O\x00M\x00A\x00I\x00N\x00\x07\x00\x08\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+  let type2 = @ntlm.encode_type2(mic_flags, mic_challenge, b"", info)
+  let parsed = @ntlm.parse_type2(type2)
+  assert_false((parsed.av_flags() & 0x2U) != 0U)
+  assert_true(parsed.has_timestamp())
+  assert_true(parsed.requires_mic())
+}
+
+///|
 test "a MIC sits right after the optional Version field" {
   let (_, _, type3, _) = mic_handshake("Password", true)
   let parsed = @ntlm.parse_type3(type3)
@@ -121,6 +134,10 @@ test "NEGOTIATE_VERSION moves the MIC and the payload by eight bytes" {
     (wire[34].to_int() << 16) |
     (wire[35].to_int() << 24)
   assert_eq(domain_offset, 88)
+  // A Version field with zero major/revision bytes would not be valid, so the
+  // writer puts the values MS-NLMP 2.2.1.1 requires there.
+  assert_eq(wire[64].to_int(), 0x0A)
+  assert_eq(wire[71].to_int(), 0x0F)
   assert_eq(@ntlm.parse_type3(wire).mic().length(), 16)
 }
 

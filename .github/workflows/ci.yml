@@ -40,10 +40,11 @@ jobs:
       - name: CLI describes a challenge
         run: |
           node _build/js/debug/build/cmd/moonsso/moonsso.js type2 \
-            "TlRMTVNTUAACAAAADAAMADAAAAABgoggASNFZ4mrze8AAAAAAAAAACMAIwA8AAAARABPAE0AQQBJAE4AAgAMAEQATwBNAEEASQBOAAEADABTAEUAUgBWAEUAUgAAAAA=" \
+            "TlRMTVNTUAACAAAADAAMADAAAAABgoggASNFZ4mrze8AAAAAAAAAACQAJAA8AAAARABPAE0AQQBJAE4AAgAMAEQATwBNAEEASQBOAAEADABTAEUAUgBWAEUAUgAAAAAA" \
             | tee /tmp/type2.txt
           grep -q "challenge: 0123456789abcdef" /tmp/type2.txt
           grep -q "target   : DOMAIN" /tmp/type2.txt
+          grep -q "av pairs : 32 bytes" /tmp/type2.txt
 
       - name: CLI answers and verifies its own answer
         run: |
@@ -94,6 +95,15 @@ jobs:
           grep -q "16-byte MIC" /tmp/mic.txt
           MIC=$(sed -n 's/^MIC      : //p' /tmp/mic.txt)
           test "${#MIC}" = "32"
+
+      - name: The server names NTLMSSP in its first NegTokenTarg
+        run: |
+          grep '^WWW-Authenticate: Negotiate ' /tmp/negotiate.txt | tail -1 \
+            | sed 's/^WWW-Authenticate: Negotiate //' | base64 -d > /tmp/challenge.der
+          openssl asn1parse -inform DER -in /tmp/challenge.der | tee /tmp/chal.txt
+          grep -q "1.3.6.1.4.1.311.2.2.10" /tmp/chal.txt
+          grep -q "cont \[ 1 \]" /tmp/chal.txt
+          grep -q "cont \[ 2 \]" /tmp/chal.txt
 
       - name: The NTLMv2 proof is re-derived from MS-NLMP
         run: python3 scripts/verify_ntlmv2.py /tmp/negotiate.txt

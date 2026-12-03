@@ -1,0 +1,38 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "Derk2006/moonsso/src/crypto"
+
+// Values
+pub fn concat(Bytes, Bytes) -> Bytes
+
+pub fn hex_u32(UInt) -> String
+
+pub fn hmac_md5(Bytes, Bytes) -> Bytes
+
+pub fn md4(Bytes) -> Bytes
+
+pub fn md5(Bytes) -> Bytes
+
+pub fn pad(Bytes) -> Bytes
+
+pub fn rc4(Bytes, Bytes) -> Bytes
+
+pub fn read_u32le(Bytes, Int) -> UInt
+
+pub fn to_hex(Bytes) -> String
+
+pub fn write_u64le(FixedArray[Byte], Int, UInt64) -> Unit
+
+// Errors
+
+// Types and methods
+pub struct Rc4 {
+  state : FixedArray[Int]
+  mut i : Int
+  mut j : Int
+}
+pub fn Rc4::apply(Self, Bytes) -> Bytes
+pub fn Rc4::new(Bytes) -> Self
+
+// Type aliases
+
+// Traits

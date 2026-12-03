@@ -32,6 +32,35 @@ test "type 1 carries the flags and stays 32 bytes" {
 }
 
 ///|
+test "NEGOTIATE_VERSION writes a real Version field, not eight zero bytes" {
+  let versioned = flags_all | 0x02000000U
+  let wire = @ntlm.encode_type1(versioned)
+  assert_eq(wire.length(), 40)
+  // MS-NLMP 2.2.1.1: major 0x0A, revision 0x0F.
+  assert_eq(wire[32].to_int(), 0x0A)
+  assert_eq(wire[34].to_int(), 0x4A)
+  assert_eq(wire[39].to_int(), 0x0F)
+  // Both security buffers point past the Version, at 40.
+  assert_eq(@crypto.read_u32le(wire, 20).reinterpret_as_int(), 40)
+  assert_eq(@crypto.read_u32le(wire, 28).reinterpret_as_int(), 40)
+}
+
+///|
+test "a versioned type 2 keeps its target info reachable" {
+  let versioned = flags_all | 0x02000000U
+  let name = @utf16.encode("DOMAIN", endianness=Little)
+  let info = b"\x02\x00\x0c\x00\x44\x00\x4f\x00\x4d\x00\x41\x00\x49\x00\x4e\x00\x00\x00\x00\x00"
+  let wire = @ntlm.encode_type2(versioned, server_challenge, name, info)
+  assert_eq(wire.length(), 48 + 8 + name.length() + info.length())
+  assert_eq(wire[48].to_int(), 0x0A)
+  assert_eq(wire[55].to_int(), 0x0F)
+  let parsed = @ntlm.parse_type2(wire)
+  assert_eq(@crypto.to_hex(parsed.target_name()), @crypto.to_hex(name))
+  // av_pairs() drops the end-of-list pair, so the prefix is four bytes shorter.
+  assert_eq(parsed.av_pairs().length(), info.length() - 4)
+}
+
+///|
 test "type 3 round trip" {
   let blob = @ntlm.make_blob(0UL, client_challenge, target_info)
   let response = @ntlm.ntlmv2_response(

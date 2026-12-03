@@ -23,7 +23,10 @@ fn usage() -> Unit {
   )
   println("  moonsso spnego  <type1-base64>")
   println("  moonsso unwrap  <token-base64>")
-  println("  moonsso negotiate [--user U] [--domain D] [--password P]")
+  println(
+    "  moonsso answer  --user U --domain D --password P --www <header> [--bare]",
+  )
+  println("  moonsso negotiate [--user U] [--domain D] [--password P] [--mic]")
   println("")
   println("respond options:")
   println("  --spnego                   also print an Authorization value")
@@ -31,6 +34,17 @@ fn usage() -> Unit {
   println("  --target-info <hex>        AV pairs without the end-of-list pair")
   println("  --timestamp <filetime>     Windows FILETIME, default 0")
   println("  --workstation <name>       default empty")
+  println("")
+  println(
+    "respond cannot sign a MIC: it never sees the server's exact type 2 bytes.",
+  )
+  println("Use `negotiate --mic` or `http.Client` for a signed answer.")
+  println("")
+  println("answer options:")
+  println("  --www <header>             the WWW-Authenticate value, required")
+  println("  --client-challenge <hex>   8 bytes, default 0000000000000000")
+  println("  --timestamp <filetime>     blob timestamp, default 0")
+  println("  --bare                     answer with NTLM instead of Negotiate")
 }
 
 ///|
@@ -69,8 +83,14 @@ fn parse_hex(text : String) -> Bytes raise {
   }
   let out = FixedArray::make(s.length() / 2, b'\x00')
   for i = 0; i < out.length(); i = i + 1 {
-    let hi = hex_digit(s[i * 2].to_char().unwrap()).unwrap()
-    let lo = hex_digit(s[i * 2 + 1].to_char().unwrap()).unwrap()
+    let hi = match hex_digit(s[i * 2].to_char().unwrap()) {
+      Some(value) => value
+      None => raise Failure("invalid hex digit at " + (i * 2).to_string())
+    }
+    let lo = match hex_digit(s[i * 2 + 1].to_char().unwrap()) {
+      Some(value) => value
+      None => raise Failure("invalid hex digit at " + (i * 2 + 1).to_string())
+    }
     out[i] = ((hi * 16 + lo) & 0xFF).to_byte()
   }
   FixedArray::unsafe_reinterpret_as_bytes(out)
@@ -184,7 +204,9 @@ fn cmd_respond(args : Array[String]) -> Unit raise {
   let lm = @ntlm.lmv2_response(
     user, domain, password, challenge, client_challenge,
   )
-  let flags : UInt = 0x00000001U | 0x00000200U | 0x00008000U | 0x00080000U
+  // UNICODE, NTLM, ALWAYS_SIGN, EXTENDED_SESSION_SECURITY, REQUEST_TARGET and
+  // TARGET_INFO: the same set the HTTP client negotiates.
+  let flags : UInt = 0x00888207U
   let type3 = @ntlm.encode_type3(user, domain, workstation, lm, nt, b"", flags)
   println("ntlmv2 response: " + @crypto.to_hex(nt))
   println("type3 (base64):" + @ntlm.token_to_header(type3))
@@ -229,6 +251,9 @@ fn cmd_verify(args : Array[String]) -> Unit raise {
   println("domain   : " + msg.domain())
   println("workstat.: " + msg.workstation())
   println("flags    : 0x" + @crypto.hex_u32(msg.flags()))
+  if msg.mic().length() == 16 {
+    println("MIC      : " + @crypto.to_hex(msg.mic()))
+  }
   if @ntlm.verify_response(user, domain, password, challenge, msg.nt_response()) {
     println("result   : ok")
   } else {
@@ -271,6 +296,54 @@ fn cmd_unwrap(arg : String) -> Unit raise {
 }
 
 ///|
+fn cmd_answer(args : Array[String]) -> Unit raise {
+  let mut user = ""
+  let mut domain = ""
+  let mut password = ""
+  let mut www = ""
+  let mut client_challenge : Bytes = b"\x00\x00\x00\x00\x00\x00\x00\x00"
+  let mut timestamp = 0UL
+  let mut bare = false
+  let mut i = 0
+  while i < args.length() {
+    let key = args[i]
+    if key == "--bare" {
+      bare = true
+      i = i + 1
+      continue
+    }
+    let value = if i + 1 < args.length() { args[i + 1] } else { "" }
+    match key {
+      "--user" => user = value
+      "--domain" => domain = value
+      "--password" => password = value
+      "--www" => www = value
+      "--client-challenge" => client_challenge = parse_hex(value)
+      "--timestamp" => timestamp = parse_u64(value)
+      _ => fail("unknown option " + key)
+    }
+    i = i + 2
+  }
+  if www.length() == 0 {
+    fail("--www is required")
+  }
+  if client_challenge.length() != 8 {
+    fail("--client-challenge must be 8 bytes")
+  }
+  let client = @http.Client::with_fixed_challenge(
+    user, domain, password, client_challenge, timestamp,
+  )
+  let answer = if bare { client.bare().answer(www) } else { client.answer(www) }
+  let type3 = @spnego.unwrap(@http.parse_authorization(answer).token())
+  let parsed = @ntlm.parse_type3(type3)
+  println("authorization : " + answer)
+  if parsed.mic().length() == 16 {
+    println("MIC           : " + @crypto.to_hex(parsed.mic()))
+  }
+  println("type3 (base64):" + @ntlm.token_to_header(type3))
+}
+
+///|
 fn cmd_negotiate(args : Array[String]) -> Unit raise {
   let mut user = "User"
   let mut domain = "Domain"
@@ -278,11 +351,17 @@ fn cmd_negotiate(args : Array[String]) -> Unit raise {
   let mut mic = false
   let mut i = 0
   while i < args.length() {
-    match args[i] {
-      "--user" => if i + 1 < args.length() { user = args[i + 1] }
-      "--domain" => if i + 1 < args.length() { domain = args[i + 1] }
-      "--password" => if i + 1 < args.length() { password = args[i + 1] }
-      "--mic" => mic = true
+    let key = args[i]
+    if key == "--mic" {
+      mic = true
+      i = i + 1
+      continue
+    }
+    let value = if i + 1 < args.length() { args[i + 1] } else { "" }
+    match key {
+      "--user" => user = value
+      "--domain" => domain = value
+      "--password" => password = value
       _ => ()
     }
     i = i + 2
@@ -337,6 +416,7 @@ fn main {
       argv[i] == "verify" ||
       argv[i] == "spnego" ||
       argv[i] == "unwrap" ||
+      argv[i] == "answer" ||
       argv[i] == "negotiate" {
       at = i
     }
@@ -355,12 +435,18 @@ fn main {
   }
   try {
     match command {
-      "type1" => println(@ntlm.token_to_header(@ntlm.encode_type1(0x20888201U)))
+      "type1" => {
+        // The same message `Client::start` wraps, so a caller can drive the
+        // exchange by hand and still compute a matching MIC.
+        let client = @http.Client::new("", "", "")
+        println(@ntlm.token_to_header(client.type1_token()))
+      }
       "type2" => cmd_type2(rest[0])
       "respond" => cmd_respond(rest)
       "verify" => cmd_verify(rest)
       "spnego" => cmd_spnego(rest[0])
       "unwrap" => cmd_unwrap(rest[0])
+      "answer" => cmd_answer(rest)
       "negotiate" => cmd_negotiate(rest)
       _ => usage()
     }

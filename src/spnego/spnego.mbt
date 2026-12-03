@@ -200,6 +200,7 @@ pub fn NegState::from_int(value : Int) -> NegState? {
 /// The fields of a `NegTokenTarg` that matter over HTTP.
 pub struct NegTarg {
   state : NegState?
+  supported_mech : Bytes?
   response_token : Bytes?
   mech_list_mic : Bytes?
 }
@@ -207,6 +208,13 @@ pub struct NegTarg {
 ///|
 pub fn NegTarg::state(self : NegTarg) -> NegState? {
   self.state
+}
+
+///|
+/// The mechanism the acceptor selected, as the raw OID content. RFC 4178 puts
+/// it in the first `NegTokenTarg` an acceptor sends and forbids it afterwards.
+pub fn NegTarg::supported_mech(self : NegTarg) -> Bytes? {
+  self.supported_mech
 }
 
 ///|
@@ -242,6 +250,7 @@ pub fn parse_neg_targ(token : Bytes) -> NegTarg raise DerError {
   let end = at + length
   let mut cursor = at
   let mut state : NegState? = None
+  let mut supported : Bytes? = None
   let mut response : Bytes? = None
   let mut mic : Bytes? = None
   while cursor < end {
@@ -254,6 +263,12 @@ pub fn parse_neg_targ(token : Bytes) -> NegTarg raise DerError {
             state = NegState::from_int(token[value.content()].to_int())
           }
         }
+      0xA1 => {
+        let value = read_tlv(token, field.content())
+        if value.tag() == 0x06 {
+          supported = Some(copy_range(token, value.content(), value.length()))
+        }
+      }
       0xA2 => {
         let value = read_tlv(token, field.content())
         if value.tag() == 0x04 {
@@ -270,25 +285,39 @@ pub fn parse_neg_targ(token : Bytes) -> NegTarg raise DerError {
     }
     cursor = field.content() + field.length()
   }
-  { state, response_token: response, mech_list_mic: mic, }
+  {
+    state,
+    supported_mech: supported,
+    response_token: response,
+    mech_list_mic: mic,
+  }
 }
 
 ///|
-/// A `NegTokenTarg` with a state and, when the server asked for one, a
-/// `mechListMIC`.
+/// A `NegTokenTarg` with a state, the selected mechanism and, when the server
+/// asked for one, a `mechListMIC`.
+///
+/// RFC 4178 requires `supportedMech` in the first `NegTokenTarg` the acceptor
+/// sends and forbids it in later ones; callers that are not the acceptor pass
+/// `None`.
 ///
 /// The MIC is carried, not computed: RFC 4178 ties it to the GSS mechanism's
 /// own key and to the DER of the offered mechanism list, and getting that
 /// wrong is worse than saying so. The NTLM message MIC inside the token is a
 /// different value, and that one is computed and verified in `src/ntlm`.
-pub fn wrap_targ(
+pub fn wrap_targ_with_mech(
   ntlm_token : Bytes,
   state : NegState?,
+  supported_mech : Bytes?,
   mech_list_mic : Bytes?,
 ) -> Bytes {
   let mut content = b""
   match state {
     Some(s) => content = context(0, enumerated(s.to_int()))
+    None => ()
+  }
+  match supported_mech {
+    Some(mech) => content = @crypto.concat(content, context(1, oid(mech)))
     None => ()
   }
   content = @crypto.concat(content, context(2, octet_string(ntlm_token)))
@@ -297,4 +326,23 @@ pub fn wrap_targ(
     None => ()
   }
   tlv(0xA1, sequence(content))
+}
+
+///|
+/// A `NegTokenTarg` with only the fields HTTP needs: state, response token and
+/// an optional `mechListMIC`.
+pub fn wrap_targ(
+  ntlm_token : Bytes,
+  state : NegState?,
+  mech_list_mic : Bytes?,
+) -> Bytes {
+  wrap_targ_with_mech(ntlm_token, state, None, mech_list_mic)
+}
+
+///|
+/// The acceptor's first `NegTokenTarg`: `negState`, the NTLMSSP mechanism, and
+/// the challenge. This is the shape RFC 4178 asks for; a bare NegTokenTarg
+/// without `supportedMech` is accepted by many clients but is not conformant.
+pub fn wrap_challenge(ntlm_token : Bytes, state : NegState) -> Bytes {
+  wrap_targ_with_mech(ntlm_token, Some(state), Some(OID_NTLMSSP), None)
 }

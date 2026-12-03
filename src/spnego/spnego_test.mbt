@@ -130,6 +130,27 @@ test "a NegTokenTarg carries negState and mechListMIC" {
 }
 
 ///|
+test "the acceptor's first NegTokenTarg names the selected mechanism" {
+  let token = b"NTLMSSP\x00\x02\x00\x00\x00"
+  let wire = @spnego.wrap_challenge(token, @spnego.AcceptIncomplete)
+  let parsed = @spnego.parse_neg_targ(wire)
+  match parsed.state() {
+    Some(state) => assert_eq(state.to_int(), 1)
+    None => assert_true(false)
+  }
+  match parsed.supported_mech() {
+    // 1.3.6.1.4.1.311.2.2.10, the NTLMSSP OID.
+    Some(oid) => assert_eq(@crypto.to_hex(oid), "2b06010401823702020a")
+    None => assert_true(false)
+  }
+  match parsed.response_token() {
+    Some(value) => assert_eq(@crypto.to_hex(value), @crypto.to_hex(token))
+    None => assert_true(false)
+  }
+  assert_eq(@spnego.unwrap(wire).length(), token.length())
+}
+
+///|
 test "request-mic and reject survive the round trip" {
   let token = b"NTLMSSP\x00\x01\x00\x00\x00"
   let wire = @spnego.wrap_targ(token, Some(@spnego.RequestMic), None)

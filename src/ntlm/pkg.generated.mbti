@@ -1,0 +1,83 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "Derk2006/moonsso/src/ntlm"
+
+// Values
+pub fn compute_mic(Bytes, Bytes, Bytes, Bytes) -> Bytes
+
+pub fn encode_type1(UInt) -> Bytes
+
+pub fn encode_type2(UInt, Bytes, Bytes, Bytes) -> Bytes
+
+pub fn encode_type3(String, String, String, Bytes, Bytes, Bytes, UInt) -> Bytes
+
+pub fn encode_type3_with_mic(String, String, String, Bytes, Bytes, Bytes, UInt, Bytes) -> Bytes
+
+pub fn lmv2_response(String, String, String, Bytes, Bytes) -> Bytes
+
+pub fn make_blob(UInt64, Bytes, Bytes) -> Bytes
+
+pub fn message_type(Bytes) -> Int raise MessageError
+
+pub fn nt_hash(String) -> Bytes
+
+pub fn ntlmv2_hash(String, String, String) -> Bytes
+
+pub fn ntlmv2_response(String, String, String, Bytes, Bytes) -> Bytes
+
+pub fn parse_type2(Bytes) -> Type2 raise MessageError
+
+pub fn parse_type3(Bytes) -> Type3 raise MessageError
+
+pub fn session_base_key(String, String, String, Bytes) -> Bytes
+
+pub fn token_from_header(String) -> Bytes raise
+
+pub fn token_to_header(Bytes) -> String
+
+pub fn verify_mic(Bytes, Bytes, Bytes, Bytes) -> Bool
+
+pub fn verify_response(String, String, String, Bytes, Bytes) -> Bool
+
+// Errors
+pub suberror MessageError {
+  Truncated(Int)
+  BadSignature
+  BadMessageType(Int)
+  BadField(Int, Int, Int)
+}
+
+// Types and methods
+pub struct Type2 {
+  flags : UInt
+  server_challenge : Bytes
+  target_name : Bytes
+  target_info : Bytes
+}
+pub fn Type2::av_flags(Self) -> UInt
+pub fn Type2::av_pairs(Self) -> Bytes
+pub fn Type2::flags(Self) -> UInt
+pub fn Type2::has_timestamp(Self) -> Bool
+pub fn Type2::requires_mic(Self) -> Bool
+pub fn Type2::server_challenge(Self) -> Bytes
+pub fn Type2::target_name(Self) -> Bytes
+
+pub struct Type3 {
+  flags : UInt
+  lm_response : Bytes
+  nt_response : Bytes
+  domain : String
+  user : String
+  workstation : String
+  mic : Bytes
+}
+pub fn Type3::domain(Self) -> String
+pub fn Type3::flags(Self) -> UInt
+pub fn Type3::lm_response(Self) -> Bytes
+pub fn Type3::mic(Self) -> Bytes
+pub fn Type3::nt_response(Self) -> Bytes
+pub fn Type3::user(Self) -> String
+pub fn Type3::workstation(Self) -> String
+
+// Type aliases
+
+// Traits

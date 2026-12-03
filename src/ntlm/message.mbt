@@ -17,6 +17,12 @@ pub suberror MessageError {
 const SIGNATURE : Bytes = b"NTLMSSP\x00"
 
 ///|
+/// The only Version field this library emits: Windows 10, build 19041,
+/// revision 15. MS-NLMP 2.2.1.1 requires major 0x0A and revision 0x0F, so a
+/// zero-filled eight-byte slot is not a valid Version.
+const VERSION_FIELD : Bytes = b"\x0a\x00\x4a\x61\x00\x00\x00\x0f"
+
+///|
 fn has_signature(data : Bytes) -> Bool {
   if data.length() < 12 {
     return false
@@ -83,8 +89,14 @@ pub fn message_type(data : Bytes) -> Int raise MessageError {
 ///|
 /// Type 1, the client's opening message. Emitted with empty domain and
 /// workstation: both are optional and servers do not require them.
+///
+/// `NEGOTIATE_VERSION` makes the eight-byte Version field part of the header,
+/// so the two security buffers move to 40. Encoding a flag the layout does not
+/// follow would produce a message a strict server rejects.
 pub fn encode_type1(flags : UInt) -> Bytes {
-  let out = FixedArray::make(32, b'\x00')
+  let has_version = (flags & 0x02000000U) != 0U
+  let header = 32 + (if has_version { 8 } else { 0 })
+  let out = FixedArray::make(header, b'\x00')
   for i = 0; i < 8; i = i + 1 {
     out[i] = SIGNATURE[i]
   }
@@ -93,8 +105,13 @@ pub fn encode_type1(flags : UInt) -> Bytes {
     out[12 + i] = ((flags >> (i * 8)) & 0xFF).to_byte()
   }
   // Domain and workstation buffers both point past the header and carry 0.
-  write_sec_buffer(out, 16, 0, 32)
-  write_sec_buffer(out, 24, 0, 32)
+  write_sec_buffer(out, 16, 0, header)
+  write_sec_buffer(out, 24, 0, header)
+  if has_version {
+    for i = 0; i < 8; i = i + 1 {
+      out[32 + i] = VERSION_FIELD[i]
+    }
+  }
   FixedArray::unsafe_reinterpret_as_bytes(out)
 }
 
@@ -183,20 +200,52 @@ pub fn Type2::av_flags(self : Type2) -> UInt {
 }
 
 ///|
+/// Whether the challenge carries `MsvAvTimestamp` (AV id 7).
+pub fn Type2::has_timestamp(self : Type2) -> Bool {
+  let info = self.target_info
+  let mut at = 0
+  while at + 4 <= info.length() {
+    let id = info[at].to_int() | (info[at + 1].to_int() << 8)
+    let len = info[at + 2].to_int() | (info[at + 3].to_int() << 8)
+    if id == 0 {
+      break
+    }
+    if id == 7 && len == 8 && at + 12 <= info.length() {
+      return true
+    }
+    at = at + 4 + len
+  }
+  false
+}
+
+///|
 /// Whether the challenge asks for a MIC in the authenticate message.
+///
+/// MS-NLMP 3.1.5.1.2 gives two signals. `MsvAvFlags` bit 1 is the explicit
+/// one; a `MsvAvTimestamp` pair is the other, and a server that sends one
+/// expects the answer to be signed even when the flag is absent. Treating
+/// only the flag as authoritative leaves those servers with an unsigned
+/// answer, so both are checked.
 pub fn Type2::requires_mic(self : Type2) -> Bool {
-  (self.av_flags() & 0x2U) != 0U
+  (self.av_flags() & 0x2U) != 0U || self.has_timestamp()
 }
 
 ///|
 /// Build a challenge message, used by the mock server and by the tests.
+///
+/// As in `encode_type1`, setting `NEGOTIATE_VERSION` inserts the eight-byte
+/// Version field before the payload and moves both security buffers past it.
 pub fn encode_type2(
   flags : UInt,
   server_challenge : Bytes,
   target_name : Bytes,
   target_info : Bytes,
 ) -> Bytes {
-  let header = 48
+  if server_challenge.length() != 8 {
+    abort("encode_type2: the server challenge must be 8 bytes")
+  }
+  let has_version = (flags & 0x02000000U) != 0U
+  let header = 48 + (if has_version { 8 } else { 0 })
   let out = FixedArray::make(
     header + target_name.length() + target_info.length(),
     b'\x00',
@@ -213,6 +262,11 @@ pub fn encode_type2(
     out[24 + i] = server_challenge[i]
   }
   write_sec_buffer(out, 40, target_info.length(), header + target_name.length())
+  if has_version {
+    for i = 0; i < 8; i = i + 1 {
+      out[48 + i] = VERSION_FIELD[i]
+    }
+  }
   for i = 0; i < target_name.length(); i = i + 1 {
     out[header + i] = target_name[i]
   }
@@ -417,6 +471,11 @@ pub fn encode_type3_with_mic(
   write_sec_buffer(out, 52, session_key.length(), offset)
   for i = 0; i < 4; i = i + 1 {
     out[60 + i] = ((flags >> (i * 8)) & 0xFF).to_byte()
+  }
+  if has_version {
+    for i = 0; i < 8; i = i + 1 {
+      out[64 + i] = VERSION_FIELD[i]
+    }
   }
   if has_mic {
     let mic_at = header - 16

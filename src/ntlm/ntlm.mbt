@@ -67,6 +67,9 @@ pub fn make_blob(
   client_challenge : Bytes,
   target_info : Bytes,
 ) -> Bytes {
+  if client_challenge.length() != 8 {
+    abort("make_blob: the client challenge must be 8 bytes")
+  }
   let pairs_len = av_pairs_len(target_info)
   let pairs = if pairs_len == target_info.length() {
     target_info

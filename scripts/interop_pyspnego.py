@@ -111,6 +111,36 @@ def main():
         print("acceptor         :", "accepted" if ctx.complete else "incomplete")
         if not ctx.complete:
             raise SystemExit("pyspnego did not complete the exchange")
+
+        # The reverse direction: pyspnego issues the challenge and our HTTP
+        # client answers it. Its challenge carries MsvAvTimestamp, so the
+        # client has to sign; pyspnego then has to complete on that answer.
+        ctx2 = spnego.server(
+            protocol="ntlm",
+            credentials=cred,
+            options=spnego.NegotiateOptions.use_ntlm,
+        )
+        type2b = ctx2.step(type1)
+        www = "Negotiate " + base64.b64encode(type2b).decode()
+        out2 = run(
+            "answer",
+            "--user", USER,
+            "--domain", DOMAIN,
+            "--password", PASSWORD,
+            "--www", www,
+            "--client-challenge", CLIENT_CHALLENGE,
+            "--bare",
+        )
+        line2 = [l for l in out2.splitlines() if l.startswith("authorization :")]
+        if not line2:
+            raise SystemExit("the CLI printed no Authorization value:\n" + out2)
+        if "MIC" not in out2:
+            raise SystemExit("the answer was not signed:\n" + out2)
+        auth = line2[0].split(":", 1)[1].strip()
+        ctx2.step(base64.b64decode(auth.split(" ", 1)[1]))
+        print("signed answer    :", "accepted" if ctx2.complete else "incomplete")
+        if not ctx2.complete:
+            raise SystemExit("pyspnego did not accept the signed answer")
     except SpnegoError as err:
         raise SystemExit("pyspnego rejected the exchange: " + str(err))
     finally:

@@ -87,6 +87,20 @@ test "a bare ntlm conversation still works" {
 }
 
 ///|
+test "a bare client does not wrap its answer just because the server did" {
+  let client = @http.Client::new("User", "Domain", "Password").bare()
+  let server = @http.Server::new("User", "Domain", "Password", CHALLENGE)
+  let first = @http.authorization_header(
+    "Negotiate",
+    @spnego.wrap_init(client.type1_token()),
+  )
+  let challenge = server.challenge_for(first)
+  let answer = client.answer(challenge)
+  assert_eq(scheme_of(answer), "NTLM")
+  assert_true(server.accept(answer))
+}
+
+///|
 test "the scheme is matched case-insensitively" {
   let client = @http.Client::new("User", "Domain", "Password")
   let server = @http.Server::new("User", "Domain", "Password", CHALLENGE)
@@ -108,6 +122,31 @@ test "a server that requires a MIC accepts a client that signs" {
   let challenge = server.challenge_for(first)
   let answer = client.answer(challenge)
   assert_true(server.accept(answer))
+}
+
+///|
+test "a challenge that only carries a timestamp still gets a signed answer" {
+  let client = @http.Client::with_fixed_challenge(
+    "User", "Domain", "Password", b"\xbb\xbb\xbb\xbb\xbb\xbb\xbb\xbb", 0UL,
+  )
+  // Domain name, then MsvAvTimestamp with no MsvAvFlags, then end-of-list.
+  let info = @crypto.concat(
+    b"\x02\x00\x0c\x00D\x00o\x00m\x00a\x00i\x00n\x00", b"\x07\x00\x08\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00",
+  )
+  assert_eq(info.length(), 32)
+  let type2 = @ntlm.encode_type2(
+    0x20888201U,
+    CHALLENGE,
+    @utf16.encode("Domain", endianness=Little),
+    info,
+  )
+  let www = @http.challenge_header_with_token(
+    "Negotiate",
+    @spnego.wrap_challenge(type2, @spnego.AcceptIncomplete),
+  )
+  let answer = client.answer(www)
+  let type3 = @spnego.unwrap(@http.parse_authorization(answer).token())
+  assert_eq(@ntlm.parse_type3(type3).mic().length(), 16)
 }
 
 ///|

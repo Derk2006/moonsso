@@ -1,0 +1,81 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "Derk2006/moonsso/src/spnego"
+
+// Values
+pub fn context(Int, Bytes) -> Bytes
+
+pub fn describe(Bytes) -> String
+
+pub fn enumerated(Int) -> Bytes
+
+pub fn is_ntlmssp(Bytes) -> Bool
+
+pub fn is_spnego(Bytes) -> Bool
+
+pub fn octet_string(Bytes) -> Bytes
+
+pub fn oid(Bytes) -> Bytes
+
+pub fn parse_neg_targ(Bytes) -> NegTarg raise DerError
+
+pub fn read_tlv(Bytes, Int) -> Tlv raise DerError
+
+pub fn sequence(Bytes) -> Bytes
+
+pub fn tlv(Int, Bytes) -> Bytes
+
+pub fn unwrap(Bytes) -> Bytes raise DerError
+
+pub fn wrap_challenge(Bytes, NegState) -> Bytes
+
+pub fn wrap_init(Bytes) -> Bytes
+
+pub fn wrap_response(Bytes) -> Bytes
+
+pub fn wrap_response_state(Bytes, Int) -> Bytes
+
+pub fn wrap_targ(Bytes, NegState?, Bytes?) -> Bytes
+
+pub fn wrap_targ_with_mech(Bytes, NegState?, Bytes?, Bytes?) -> Bytes
+
+// Errors
+pub suberror DerError {
+  Truncated(Int)
+  BadTag(Int, Int)
+  BadLength(Int)
+  MissingToken
+}
+
+// Types and methods
+pub(all) enum NegState {
+  AcceptCompleted
+  AcceptIncomplete
+  Rejected
+  RequestMic
+}
+pub fn NegState::from_int(Int) -> Self?
+pub fn NegState::to_int(Self) -> Int
+
+pub struct NegTarg {
+  state : NegState?
+  supported_mech : Bytes?
+  response_token : Bytes?
+  mech_list_mic : Bytes?
+}
+pub fn NegTarg::mech_list_mic(Self) -> Bytes?
+pub fn NegTarg::response_token(Self) -> Bytes?
+pub fn NegTarg::state(Self) -> NegState?
+pub fn NegTarg::supported_mech(Self) -> Bytes?
+
+pub struct Tlv {
+  tag : Int
+  content : Int
+  length : Int
+}
+pub fn Tlv::content(Self) -> Int
+pub fn Tlv::length(Self) -> Int
+pub fn Tlv::tag(Self) -> Int
+
+// Type aliases
+
+// Traits

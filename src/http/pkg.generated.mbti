@@ -1,0 +1,68 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "Derk2006/moonsso/src/http"
+
+// Values
+pub fn authorization_header(String, Bytes) -> String
+
+pub fn challenge_header(String) -> String
+
+pub fn challenge_header_with_token(String, Bytes) -> String
+
+pub fn parse_authorization(String) -> Challenge raise
+
+pub fn parse_challenges(String) -> Array[Challenge]
+
+pub fn preferred(Array[Challenge]) -> Challenge?
+
+pub fn trim(String) -> String
+
+// Errors
+pub suberror HttpError {
+  Malformed(String)
+  EmptyToken
+}
+
+// Types and methods
+pub struct Challenge {
+  scheme : String
+  token : Bytes
+}
+pub fn Challenge::scheme(Self) -> String
+pub fn Challenge::token(Self) -> Bytes
+
+pub struct Client {
+  user : String
+  domain : String
+  password : String
+  workstation : String
+  spnego : Bool
+  client_challenge : Bytes
+  timestamp : UInt64
+  flags : UInt
+}
+pub fn Client::answer(Self, String) -> String raise
+pub fn Client::bare(Self) -> Self
+pub fn Client::new(String, String, String) -> Self
+pub fn Client::start(Self) -> String
+pub fn Client::type1_token(Self) -> Bytes
+pub fn Client::with_fixed_challenge(String, String, String, Bytes, UInt64) -> Self
+
+pub struct Server {
+  user : String
+  domain : String
+  password : String
+  challenge : Bytes
+  target_domain : String
+  computer : String
+  mic_required : Bool
+  mut last_type1 : Bytes
+  mut last_type2 : Bytes
+}
+pub fn Server::accept(Self, String) -> Bool raise
+pub fn Server::challenge_for(Self, String) -> String raise
+pub fn Server::new(String, String, String, Bytes) -> Self
+pub fn Server::require_mic(Self) -> Self
+
+// Type aliases
+
+// Traits

@@ -2,7 +2,15 @@
 /// The conversation: a client that answers a challenge and a server that
 /// issues one and checks the answer. Both work on header values, so the HTTP
 /// stack around them stays the caller's business.
-const CLIENT_FLAGS : UInt = 0x00088207U
+
+///|
+/// UNICODE | OEM | REQUEST_TARGET | NTLM | ALWAYS_SIGN |
+/// EXTENDED_SESSIONSECURITY | TARGET_INFO.
+///
+/// `TARGET_INFO` is what tells the server to populate the challenge's AV
+/// pairs; without it a strict server may omit the timestamp and the SPN, and
+/// the blob then loses the binding those pairs provide.
+const CLIENT_FLAGS : UInt = 0x00888207U
 
 ///|
 const SERVER_FLAGS : UInt = 0x20888201U
@@ -142,9 +150,17 @@ pub fn Client::bare(self : Client) -> Client {
 }
 
 ///|
+/// The raw NTLM negotiate message this client sends. Exposed because a MIC is
+/// computed over exactly these bytes, so a caller that builds the exchange by
+/// hand must use the same message rather than one with its own flags.
+pub fn Client::type1_token(self : Client) -> Bytes {
+  @ntlm.encode_type1(self.flags)
+}
+
+///|
 /// The first `Authorization` value, to be sent after a bare 401.
 pub fn Client::start(self : Client) -> String {
-  let token = @ntlm.encode_type1(self.flags)
+  let token = self.type1_token()
   if self.spnego {
     authorization_header("Negotiate", @spnego.wrap_init(token))
   } else {
@@ -196,12 +212,7 @@ pub fn Client::answer(self : Client, www_authenticate : String) -> String raise 
       self.password,
       first16(nt),
     )
-    let mic = @ntlm.compute_mic(
-      key,
-      @ntlm.encode_type1(self.flags),
-      bare,
-      unsigned,
-    )
+    let mic = @ntlm.compute_mic(key, self.type1_token(), bare, unsigned)
     @ntlm.encode_type3_with_mic(
       self.user,
       self.domain,
@@ -223,7 +234,7 @@ pub fn Client::answer(self : Client, www_authenticate : String) -> String raise 
       self.flags,
     )
   }
-  if same_scheme(challenge.scheme(), "Negotiate") {
+  if self.spnego && same_scheme(challenge.scheme(), "Negotiate") {
     authorization_header("Negotiate", @spnego.wrap_response(type3))
   } else {
     authorization_header("NTLM", type3)
@@ -252,6 +263,9 @@ pub fn Server::new(
   password : String,
   challenge : Bytes,
 ) -> Server {
+  if challenge.length() != 8 {
+    abort("Server::new: the challenge must be 8 bytes")
+  }
   {
     user,
     domain,
@@ -301,7 +315,7 @@ pub fn Server::challenge_for(
   if same_scheme(request.scheme(), "Negotiate") {
     challenge_header_with_token(
       "Negotiate",
-      @spnego.wrap_response_state(type2, 1),
+      @spnego.wrap_challenge(type2, @spnego.AcceptIncomplete),
     )
   } else {
     challenge_header_with_token("NTLM", type2)

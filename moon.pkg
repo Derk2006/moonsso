@@ -1,4 +1,5 @@
 import {
+  "Derk2006/moonsso/src/http",
   "Derk2006/moonsso/src/ntlm",
   "Derk2006/moonsso/src/spnego",
 }
