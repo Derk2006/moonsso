@@ -2,6 +2,8 @@
 package "Derk2006/moonsso/src/ntlm"
 
 // Values
+pub fn acceptor_mech_list_mic(Bytes, UInt, Bytes) -> Bytes
+
 pub fn compute_mic(Bytes, Bytes, Bytes, Bytes) -> Bytes
 
 pub fn encode_type1(UInt) -> Bytes
@@ -14,7 +16,11 @@ pub fn encode_type3_with_mic(String, String, String, Bytes, Bytes, Bytes, UInt, 
 
 pub fn lmv2_response(String, String, String, Bytes, Bytes) -> Bytes
 
+pub fn mac(Bytes, UInt, UInt, Bytes) -> Bytes
+
 pub fn make_blob(UInt64, Bytes, Bytes) -> Bytes
+
+pub fn mech_list_mic(Bytes, UInt, Bytes) -> Bytes
 
 pub fn message_type(Bytes) -> Int raise MessageError
 
@@ -30,9 +36,17 @@ pub fn parse_type3(Bytes) -> Type3 raise MessageError
 
 pub fn session_base_key(String, String, String, Bytes) -> Bytes
 
+pub fn signing_key(Bytes, UInt, Bool) -> Bytes
+
 pub fn token_from_header(String) -> Bytes raise
 
 pub fn token_to_header(Bytes) -> String
+
+pub fn verify_acceptor_mech_list_mic(Bytes, UInt, Bytes, Bytes) -> Bool
+
+pub fn verify_mac(Bytes, UInt, UInt, Bytes, Bytes) -> Bool
+
+pub fn verify_mech_list_mic(Bytes, UInt, Bytes, Bytes) -> Bool
 
 pub fn verify_mic(Bytes, Bytes, Bytes, Bytes) -> Bool
 

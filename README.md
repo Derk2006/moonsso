@@ -19,19 +19,26 @@ challenge, and until now there was nothing in the ecosystem that could.
 - `verify_response` — the server side: recompute the proof over the blob the
   client sent and compare.
 - `compute_mic`, `verify_mic` — the message integrity code over the three
-  messages, placed where the optional Version field says it goes.
+  messages, placed where the payload offset says it goes.
+- `signing_key`, `mac`, `verify_mac`, `mech_list_mic`,
+  `verify_mech_list_mic`, `acceptor_mech_list_mic`,
+  `verify_acceptor_mech_list_mic` — NTLM's signature function (MS-NLMP 3.4.5)
+  and the `mechListMIC` built on it, in both directions.
 - `wrap_init`, `wrap_response`, `wrap_targ`, `unwrap` — the SPNEGO wrapper from
   RFC 4178, both the `NegTokenInit` a client opens with and the `NegTokenTarg`
   both sides use afterwards. `unwrap` also takes a bare NTLM message.
-- `parse_neg_targ`, `NegState` — all four `NegTokenTarg` fields: `negState`,
-  `supportedMech`, the response token and `mechListMIC`. The server's first
-  token names NTLMSSP as RFC 4178 requires.
+- `parse_neg_targ`, `wrap_final`, `NegState` — all four `NegTokenTarg`
+  fields: `negState`, `supportedMech`, the response token and `mechListMIC`.
+  The server's first token names NTLMSSP as RFC 4178 requires, and
+  `mech_list_der` / `offered_mech_list` give the exact bytes a MIC covers.
 - `Authorization` / `WWW-Authenticate` handling — several schemes in one
   header, quoted commas, case-insensitive scheme names.
 - `Client` and `Server` — the whole 401 → type 1 → type 2 → type 3 → 200
-  conversation, in either scheme.
+  conversation, in either scheme, including the `request-mic` round when a
+  server wants the mechanism list signed.
 - `moonsso` CLI — describe a challenge, build an answer, check one, answer a
-  real `WWW-Authenticate` value, show the negotiation.
+  real `WWW-Authenticate` value, show the negotiation, show a `mechListMIC`
+  exchange.
 
 ## What it does not do
 
@@ -41,11 +48,11 @@ challenge, and until now there was nothing in the ecosystem that could.
   HMAC-MD5 that RC4-HMAC needs, which is why it is laid out this way.
 - **Message signing and sealing.** RC4 is implemented because the protocol
   uses it, not because it should be used for anything new.
-- **Computing `mechListMIC`.** The field is parsed and can be carried through,
-  but RFC 4178 derives it from the GSS mechanism's exported key and the DER of
-  the offered mechanism list. That key negotiation is not implemented, so this
-  library does not invent a value for it. The NTLM MIC inside the token is a
-  different value, and that one is computed and checked.
+- **`mechListMIC` for mechanisms other than NTLM.** The value is computed and
+  verified here — RFC 4178 leaves it to the GSS mechanism, and for NTLM that
+  mechanism is the signing key derived from the exported session key, which is
+  what `src/ntlm/sign.mbt` implements. A mechanism this library does not
+  implement cannot produce one, and nothing is invented for it.
 - **Transport security.** NTLM authenticates a client to a server. It does not
   encrypt the channel and does not replace TLS.
 - **Sockets.** The HTTP layer works on header values, not on connections. What
@@ -142,9 +149,33 @@ moonsso negotiate --mic  # the challenge asks, the answer carries 16 bytes
 The value is HMAC-MD5 over the negotiate message, the challenge and the
 authenticate message, keyed by the exported session key, with the MIC field
 zeroed while it is computed. Where the field sits depends on whether the
-optional Version field is present — at 64 without it, at 72 with it — so both
-are read, and the writer emits the layout the flags imply (and a Version field
-that passes MS-NLMP 2.2.1.1, rather than eight zero bytes).
+optional Version field is present — at 64 without it, at 72 with it. The
+reader decides from where the payload starts rather than from
+`NEGOTIATE_VERSION`, because pyspnego sets that flag and writes no field; the
+writer emits the layout its flags imply, with a Version field that passes
+MS-NLMP 2.2.1.1 rather than eight zero bytes.
+
+## The mechanism list MIC
+
+A server that wants the offered mechanism list protected answers the first
+message with `negState = request-mic`. The client then signs the DER of that
+list with NTLM's signature function, keyed by the signing key derived from the
+exported session key, and the server verifies it before it completes:
+
+```moonbit
+let server = @moonsso.Server::new("User", "Domain", "Password", challenge)
+  .require_mech_list_mic()
+```
+
+```sh
+moonsso negotiate --mechlist-mic   # four requests: request-mic, answer, accept-completed, 200
+```
+
+The acceptor sends its own MIC back over the same list, keyed in the other
+direction, and the client checks it. `offered_mech_list` returns the bytes a
+peer actually sent, so a client that offers several mechanisms is verified
+against its own encoding rather than against this library's.
+
 
 ## CLI
 
@@ -258,7 +289,9 @@ it also has to accept a signed answer produced by `moonsso answer` from a
 challenge it issued itself (both run in CI by `scripts/interop_pyspnego.py`).
 In the other direction, a type 3 it produces for a challenge that asks for a
 MIC has to pass `verify_mic`; a fixture is pinned in
-`src/ntlm/interop_mic_test.mbt`.
+`src/ntlm/interop_mic_test.mbt`. Its SPNEGO client also produces a
+`mechListMIC` for a `request-mic` challenge, and that answer has to pass this
+library's acceptor — pinned in `src/http/interop_mechlist_test.mbt`.
 
 ```sh
 moon test
@@ -266,11 +299,12 @@ moon test
 
 ## Status
 
-0.3.1, December 2026. The client response, the server check, the MIC and the
-HTTP conversation work in both SPNEGO and bare NTLM; the Kerberos half is the
-next milestone. 0.3.1 is a review pass over 0.3.0: a valid Version field, the
-timestamp signal for MIC, `supportedMech` in the acceptor's first token, and
-the HTTP layer re-exported from the module root.
+0.4.0, December 2026. The client response, the server check, the MIC, the
+`mechListMIC` in both directions and the HTTP conversation work in SPNEGO and
+bare NTLM; Kerberos is the next milestone. 0.4.0 adds the mechanism-level
+signature function (MS-NLMP 3.4.5), `request-mic` handling, the four-request
+HTTP round it implies, and reads the MIC position from the payload offset
+rather than from a flag some peers set without writing the field.
 
 ## License
 

@@ -12,7 +12,11 @@ pub fn is_ntlmssp(Bytes) -> Bool
 
 pub fn is_spnego(Bytes) -> Bool
 
+pub fn mech_list_der() -> Bytes
+
 pub fn octet_string(Bytes) -> Bytes
+
+pub fn offered_mech_list(Bytes) -> Bytes raise DerError
 
 pub fn oid(Bytes) -> Bytes
 
@@ -27,6 +31,8 @@ pub fn tlv(Int, Bytes) -> Bytes
 pub fn unwrap(Bytes) -> Bytes raise DerError
 
 pub fn wrap_challenge(Bytes, NegState) -> Bytes
+
+pub fn wrap_final(NegState, Bytes) -> Bytes
 
 pub fn wrap_init(Bytes) -> Bytes
 

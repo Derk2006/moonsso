@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.4.0
+
+- `mechListMIC` is now computed and verified instead of only carried. RFC 4178
+  hands the value to the GSS mechanism; for NTLM that means MS-NLMP 3.4.5's
+  signature function over the DER of the offered `MechTypeList`, keyed by the
+  signing key derived from the exported session key. `mech_list_mic`,
+  `verify_mech_list_mic`, `acceptor_mech_list_mic` and
+  `verify_acceptor_mech_list_mic` do it in both directions.
+- `NEGOTIATE_SIGN` is negotiated. Without it the signature function is the
+  `ALWAYS_SIGN` placeholder — sixteen bytes of `01 00 ...` — which any acceptor
+  accepts and which protects nothing.
+- The HTTP layer understands `negState = request-mic`: the client answers with
+  a `mechListMIC`, the server refuses an answer that lacks it or carries one
+  that does not verify, and `Server::finish_token` produces the acceptor's own
+  MIC with `accept-completed`. The round is four requests, which is what a
+  server that verifies the list before completing requires.
+- `Server::require_mech_list_mic` and `Client::verify_acceptor_mic` expose it.
+- `offered_mech_list` returns the `MechTypeList` an incoming `NegTokenInit`
+  carried, byte for byte, so a client offering several mechanisms is verified
+  against its own encoding.
+- The MIC position is read from where the payload starts, not from
+  `NEGOTIATE_VERSION`. pyspnego 0.13 sets that flag and writes no Version
+  field; reading the flag put the MIC eight bytes late and rejected a correct
+  message.
+- `moonsso negotiate --mechlist-mic` prints the whole four-request exchange.
+- The CLI's flag table no longer labels 0x00400000 as SIGN (that bit is
+  `TARGET_TYPE_SHARE`; SIGN is 0x00000010) and now names SEAL as well.
+
 ## 0.3.1
 
 - A message that sets `NEGOTIATE_VERSION` now carries a valid Version field

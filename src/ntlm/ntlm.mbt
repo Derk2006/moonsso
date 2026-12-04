@@ -178,10 +178,12 @@ pub fn verify_mic(
     return false
   }
   // Where the MIC sits depends on whether the optional Version field is
-  // present, which the negotiate flags say. A client that sets neither
-  // VERSION nor MIC looks identical up to byte 64, so both facts are needed.
-  let flags = @crypto.read_u32le(type3, 60)
-  let mic_at = if (flags & 0x02000000U) != 0U { 72 } else { 64 }
+  // present, and the payload offset is the only reliable evidence: the
+  // NEGOTIATE_VERSION flag is set by peers that then omit the field.
+  let mic_at = match mic_offset(type3) {
+    Some(at) => at
+    None => return false
+  }
   if type3.length() < mic_at + 16 {
     return false
   }

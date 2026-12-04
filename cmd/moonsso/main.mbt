@@ -27,6 +27,7 @@ fn usage() -> Unit {
     "  moonsso answer  --user U --domain D --password P --www <header> [--bare]",
   )
   println("  moonsso negotiate [--user U] [--domain D] [--password P] [--mic]")
+  println("                    [--mechlist-mic]")
   println("")
   println("respond options:")
   println("  --spnego                   also print an Authorization value")
@@ -114,10 +115,12 @@ fn describe_flags(flags : UInt) -> String {
     (0x00000001U, "UNICODE"),
     (0x00000002U, "OEM"),
     (0x00000004U, "REQUEST_TARGET"),
+    (0x00000010U, "SIGN"),
+    (0x00000020U, "SEAL"),
     (0x00000200U, "NTLM"),
     (0x00008000U, "ALWAYS_SIGN"),
     (0x00080000U, "EXTENDED_SESSION_SECURITY"),
-    (0x00400000U, "SIGN"),
+    (0x00400000U, "TARGET_TYPE_SHARE"),
     (0x00800000U, "TARGET_INFO"),
     (0x02000000U, "VERSION"),
     (0x20000000U, "128"),
@@ -349,11 +352,17 @@ fn cmd_negotiate(args : Array[String]) -> Unit raise {
   let mut domain = "Domain"
   let mut password = "Password"
   let mut mic = false
+  let mut mechlist_mic = false
   let mut i = 0
   while i < args.length() {
     let key = args[i]
     if key == "--mic" {
       mic = true
+      i = i + 1
+      continue
+    }
+    if key == "--mechlist-mic" {
+      mechlist_mic = true
       i = i + 1
       continue
     }
@@ -370,7 +379,16 @@ fn cmd_negotiate(args : Array[String]) -> Unit raise {
   let plain = @http.Server::new(
     user, domain, password, b"\x01\x23\x45\x67\x89\xab\xcd\xef",
   )
-  let server = if mic { plain.require_mic() } else { plain }
+  // A server that wants the mechanism list signed is a server that cares about
+  // integrity, so it asks for the message MIC as well — the two are separate
+  // values and a real one sets both.
+  let server = if mechlist_mic {
+    plain.require_mic().require_mech_list_mic()
+  } else if mic {
+    plain.require_mic()
+  } else {
+    plain
+  }
   println("GET / HTTP/1.1")
   println("")
   println("401 Unauthorized")
@@ -395,8 +413,31 @@ fn cmd_negotiate(args : Array[String]) -> Unit raise {
     println("MIC      : " + @crypto.to_hex(signed.mic()))
     println("")
   }
+  if client.mech_list_mic().length() == 16 {
+    println("mechListMIC : " + @crypto.to_hex(client.mech_list_mic()))
+    println("")
+  }
   if server.accept(answer) {
-    println("200 OK")
+    if mechlist_mic {
+      // The acceptor's last token: accept-completed plus its own MIC over the
+      // same mechanism list, keyed in the other direction.
+      let finish = server.finish_token()
+      println("401 Unauthorized")
+      println("WWW-Authenticate: " + finish)
+      println("")
+      if client.verify_acceptor_mic(finish) {
+        println("acceptor MIC: verified")
+      } else {
+        println("acceptor MIC: rejected")
+      }
+      println("")
+      println("GET / HTTP/1.1")
+      println("Authorization: Negotiate")
+      println("")
+      println("200 OK")
+    } else {
+      println("200 OK")
+    }
   } else {
     println("401 Unauthorized")
   }

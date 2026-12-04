@@ -8,6 +8,8 @@ import {
 }
 
 // Values
+pub fn acceptor_mech_list_mic(Bytes, UInt, Bytes) -> Bytes
+
 pub fn authorization_header(String, Bytes) -> String
 
 pub fn challenge_header(String) -> String
@@ -32,7 +34,13 @@ pub fn is_spnego(Bytes) -> Bool
 
 pub fn lmv2_response(String, String, String, Bytes, Bytes) -> Bytes
 
+pub fn mac(Bytes, UInt, UInt, Bytes) -> Bytes
+
 pub fn make_blob(UInt64, Bytes, Bytes) -> Bytes
+
+pub fn mech_list_der() -> Bytes
+
+pub fn mech_list_mic(Bytes, UInt, Bytes) -> Bytes
 
 pub fn message_type(Bytes) -> Int raise @ntlm.MessageError
 
@@ -41,6 +49,8 @@ pub fn nt_hash(String) -> Bytes
 pub fn ntlmv2_hash(String, String, String) -> Bytes
 
 pub fn ntlmv2_response(String, String, String, Bytes, Bytes) -> Bytes
+
+pub fn offered_mech_list(Bytes) -> Bytes raise @spnego.DerError
 
 pub fn parse_authorization(String) -> @http.Challenge raise
 
@@ -56,6 +66,8 @@ pub fn preferred(Array[@http.Challenge]) -> @http.Challenge?
 
 pub fn session_base_key(String, String, String, Bytes) -> Bytes
 
+pub fn signing_key(Bytes, UInt, Bool) -> Bytes
+
 pub fn token_from_header(String) -> Bytes raise
 
 pub fn token_to_header(Bytes) -> String
@@ -64,11 +76,19 @@ pub fn trim(String) -> String
 
 pub fn unwrap(Bytes) -> Bytes raise @spnego.DerError
 
+pub fn verify_acceptor_mech_list_mic(Bytes, UInt, Bytes, Bytes) -> Bool
+
+pub fn verify_mac(Bytes, UInt, UInt, Bytes, Bytes) -> Bool
+
+pub fn verify_mech_list_mic(Bytes, UInt, Bytes, Bytes) -> Bool
+
 pub fn verify_mic(Bytes, Bytes, Bytes, Bytes) -> Bool
 
 pub fn verify_response(String, String, String, Bytes, Bytes) -> Bool
 
 pub fn wrap_challenge(Bytes, @spnego.NegState) -> Bytes
+
+pub fn wrap_final(@spnego.NegState, Bytes) -> Bytes
 
 pub fn wrap_init(Bytes) -> Bytes
 

@@ -141,6 +141,74 @@ def main():
         print("signed answer    :", "accepted" if ctx2.complete else "incomplete")
         if not ctx2.complete:
             raise SystemExit("pyspnego did not accept the signed answer")
+
+        # The mechListMIC direction. `negotiate --mechlist-mic` runs a session
+        # where the server asks for the mechanism list to be signed, and prints
+        # everything that went over the wire. The values are recomputed here
+        # with pyspnego's own SIGNKEY and MAC, from the password alone, so the
+        # check does not reuse a single line of this project's code.
+        from spnego._ntlm_raw.crypto import (
+            hmac_md5,
+            ntowfv1,
+            ntowfv2,
+            rc4init,
+            signkey,
+        )
+        from spnego._ntlm_raw.security import sign
+        from spnego._spnego import pack_mech_type_list, unpack_token
+
+        out3 = run("negotiate", "--mechlist-mic")
+        auths = [
+            line.split("Negotiate", 1)[1].strip()
+            for line in out3.splitlines()
+            if line.startswith("Authorization: Negotiate ")
+        ]
+        wwws = [
+            line.split("Negotiate", 1)[1].strip()
+            for line in out3.splitlines()
+            if line.startswith("WWW-Authenticate: Negotiate ")
+        ]
+        if len(auths) != 2 or len(wwws) != 2:
+            raise SystemExit("unexpected negotiate output:\n" + out3)
+
+        init = unpack_token(base64.b64decode(auths[0]))
+        challenge_targ = unpack_token(base64.b64decode(wwws[0]))
+        answer_targ = unpack_token(base64.b64decode(auths[1]))
+        final_targ = unpack_token(base64.b64decode(wwws[1]))
+
+        type3b = answer_targ.response_token
+        nt_len, nt_off = field(type3b, 20)
+        nt_response = type3b[nt_off : nt_off + nt_len]
+        session_key = hmac_md5(
+            ntowfv2(USER, ntowfv1(PASSWORD), DOMAIN), nt_response[:16]
+        )
+        flags = struct.unpack("<I", type3b[60:64])[0]
+        mech_list = pack_mech_type_list(["1.3.6.1.4.1.311.2.2.10"])
+
+        expected_client = sign(
+            flags,
+            rc4init(signkey(flags, session_key, "initiate")),
+            signkey(flags, session_key, "initiate"),
+            0,
+            mech_list,
+        )
+        expected_server = sign(
+            flags,
+            rc4init(signkey(flags, session_key, "accept")),
+            signkey(flags, session_key, "accept"),
+            0,
+            mech_list,
+        )
+        if not challenge_targ.neg_state or challenge_targ.neg_state != 3:
+            raise SystemExit("the challenge did not ask for a mechListMIC")
+        print("mechListMIC      :", "matches pyspnego"
+              if answer_targ.mech_list_mic == expected_client else "MISMATCH")
+        print("acceptor MIC     :", "matches pyspnego"
+              if final_targ.mech_list_mic == expected_server else "MISMATCH")
+        if answer_targ.mech_list_mic != expected_client:
+            raise SystemExit("the client mechListMIC does not recompute")
+        if final_targ.mech_list_mic != expected_server:
+            raise SystemExit("the acceptor mechListMIC does not recompute")
     except SpnegoError as err:
         raise SystemExit("pyspnego rejected the exchange: " + str(err))
     finally:

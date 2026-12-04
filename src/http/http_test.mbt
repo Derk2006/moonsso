@@ -177,3 +177,93 @@ test "a client that ignores the MIC request is rejected" {
   )
   assert_false(server.accept(header))
 }
+
+///|
+/// A server that asks for a `mechListMIC`, the answer that carries one, and
+/// the acceptor's own MIC on the way back. This is the flow a server uses when
+/// it wants the mechanism list protected against a downgrade.
+test "a server that asks for a mechListMIC gets one and completes" {
+  let client = @http.Client::new("User", "Domain", "Password")
+  let server = @http.Server::new("User", "Domain", "Password", CHALLENGE).require_mech_list_mic()
+
+  let challenge = server.challenge_for(client.start())
+  match
+    @spnego.parse_neg_targ(@http.parse_authorization(challenge).token()).state() {
+    Some(state) => assert_eq(state.to_int(), 3)
+    None => assert_true(false)
+  }
+
+  let answer = client.answer(challenge)
+  let targ = @spnego.parse_neg_targ(@http.parse_authorization(answer).token())
+  match targ.mech_list_mic() {
+    Some(mic) => assert_eq(mic.length(), 16)
+    None => assert_true(false)
+  }
+  assert_true(server.accept(answer))
+
+  let finish = server.finish_token()
+  assert_true(client.verify_acceptor_mic(finish))
+  match
+    @spnego.parse_neg_targ(@http.parse_authorization(finish).token()).state() {
+    Some(state) => assert_eq(state.to_int(), 0)
+    None => assert_true(false)
+  }
+}
+
+///|
+test "an answer without the mechListMIC is refused" {
+  let client = @http.Client::new("User", "Domain", "Password")
+  let server = @http.Server::new("User", "Domain", "Password", CHALLENGE).require_mech_list_mic()
+  let challenge = server.challenge_for(client.start())
+  let answer = client.answer(challenge)
+  let type3 = @spnego.parse_neg_targ(@http.parse_authorization(answer).token())
+    .response_token()
+    .unwrap()
+  // Same authenticate message, no [3] field.
+  let stripped = @http.authorization_header(
+    "Negotiate",
+    @spnego.wrap_targ(type3, None, None),
+  )
+  assert_false(server.accept(stripped))
+}
+
+///|
+test "a mechListMIC that does not verify is refused" {
+  let client = @http.Client::new("User", "Domain", "Password")
+  let server = @http.Server::new("User", "Domain", "Password", CHALLENGE).require_mech_list_mic()
+  let challenge = server.challenge_for(client.start())
+  let answer = client.answer(challenge)
+  let targ = @spnego.parse_neg_targ(@http.parse_authorization(answer).token())
+  let type3 = targ.response_token().unwrap()
+  let original = targ.mech_list_mic().unwrap()
+  let broken = FixedArray::make(16, b'\x00')
+  for i = 0; i < 16; i = i + 1 {
+    broken[i] = original[i]
+  }
+  broken[5] = (broken[5].to_int() ^ 0x40).to_byte()
+  let forged = @http.authorization_header(
+    "Negotiate",
+    @spnego.wrap_targ(
+      type3,
+      None,
+      Some(FixedArray::unsafe_reinterpret_as_bytes(broken)),
+    ),
+  )
+  assert_false(server.accept(forged))
+}
+
+///|
+test "the client rejects an acceptor MIC that does not verify" {
+  let client = @http.Client::new("User", "Domain", "Password")
+  let server = @http.Server::new("User", "Domain", "Password", CHALLENGE).require_mech_list_mic()
+  let challenge = server.challenge_for(client.start())
+  let answer = client.answer(challenge)
+  assert_true(server.accept(answer))
+  // A MIC of the right shape with the wrong value, in a well-formed token.
+  let bogus = b"\x01\x00\x00\x00\x11\x22\x33\x44\x55\x66\x77\x88\x00\x00\x00\x00"
+  let wrong = @http.challenge_header_with_token(
+    "Negotiate",
+    @spnego.wrap_final(@spnego.AcceptCompleted, bogus),
+  )
+  assert_false(client.verify_acceptor_mic(wrong))
+}

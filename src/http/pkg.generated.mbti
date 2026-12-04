@@ -39,12 +39,17 @@ pub struct Client {
   client_challenge : Bytes
   timestamp : UInt64
   flags : UInt
+  mut last_session_key : Bytes
+  mut last_flags : UInt
+  mut last_mech_list_mic : Bytes
 }
 pub fn Client::answer(Self, String) -> String raise
 pub fn Client::bare(Self) -> Self
+pub fn Client::mech_list_mic(Self) -> Bytes
 pub fn Client::new(String, String, String) -> Self
 pub fn Client::start(Self) -> String
 pub fn Client::type1_token(Self) -> Bytes
+pub fn Client::verify_acceptor_mic(Self, String) -> Bool raise
 pub fn Client::with_fixed_challenge(String, String, String, Bytes, UInt64) -> Self
 
 pub struct Server {
@@ -55,12 +60,18 @@ pub struct Server {
   target_domain : String
   computer : String
   mic_required : Bool
+  mech_list_mic_required : Bool
   mut last_type1 : Bytes
   mut last_type2 : Bytes
+  mut last_mech_list : Bytes
+  mut last_session_key : Bytes
+  mut last_flags : UInt
 }
 pub fn Server::accept(Self, String) -> Bool raise
 pub fn Server::challenge_for(Self, String) -> String raise
+pub fn Server::finish_token(Self) -> String raise
 pub fn Server::new(String, String, String, Bytes) -> Self
+pub fn Server::require_mech_list_mic(Self) -> Self
 pub fn Server::require_mic(Self) -> Self
 
 // Type aliases

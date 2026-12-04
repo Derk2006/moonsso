@@ -288,27 +288,15 @@ pub struct Type3 {
 }
 
 ///|
-/// Parse a type 3 message from any client. Strings are decoded as UTF-16LE;
-/// malformed units are replaced rather than rejected, because a diagnostic
-/// tool should still be able to show what arrived.
-pub fn parse_type3(data : Bytes) -> Type3 raise MessageError {
-  if message_type(data) != 3 {
-    raise BadMessageType(message_type(data))
-  }
-  if data.length() < 64 {
-    raise Truncated(data.length())
-  }
+/// The lowest offset any non-empty security buffer points at: where the
+/// variable-length payload begins.
+fn payload_start(data : Bytes) -> Int raise MessageError {
   let (lm_len, lm_off) = read_sec_buffer(data, 12)
   let (nt_len, nt_off) = read_sec_buffer(data, 20)
   let (dom_len, dom_off) = read_sec_buffer(data, 28)
   let (user_len, user_off) = read_sec_buffer(data, 36)
   let (ws_len, ws_off) = read_sec_buffer(data, 44)
   let (sk_len, sk_off) = read_sec_buffer(data, 52)
-  // Whether a MIC is present cannot be read from a flag: the field has no
-  // length of its own. Where the payload starts decides it — 64 without a
-  // Version field, 72 with Version only, 88 with Version and MIC. Any empty
-  // security buffer is skipped, since servers leave its offset at the end of
-  // the payload and it would otherwise look like the start of it.
   let mut first = data.length()
   if lm_len > 0 && lm_off < first {
     first = lm_off
@@ -328,9 +316,50 @@ pub fn parse_type3(data : Bytes) -> Type3 raise MessageError {
   if sk_len > 0 && sk_off < first {
     first = sk_off
   }
+  first
+}
+
+///|
+/// Where the MIC sits, or `None` when the message carries none.
+///
+/// The `NEGOTIATE_VERSION` flag is not enough to answer this. MS-NLMP puts the
+/// optional Version field immediately before the MIC, so the payload offset is
+/// the evidence that cannot lie: 88 means Version then MIC, 80 means MIC with
+/// no Version, 72 means Version and no MIC, and 64 means neither. Windows sets
+/// the flag and writes the field; pyspnego 0.13 sets the flag and writes no
+/// field, and a parser that trusts the flag reads the MIC eight bytes off.
+fn mic_offset(data : Bytes) -> Int? {
+  let first = payload_start(data) catch { _ => return None }
+  if first >= 88 {
+    Some(72)
+  } else if first >= 80 {
+    Some(64)
+  } else {
+    None
+  }
+}
+
+///|
+/// Parse a type 3 message from any client. Strings are decoded as UTF-16LE;
+/// malformed units are replaced rather than rejected, because a diagnostic
+/// tool should still be able to show what arrived.
+pub fn parse_type3(data : Bytes) -> Type3 raise MessageError {
+  if message_type(data) != 3 {
+    raise BadMessageType(message_type(data))
+  }
+  if data.length() < 64 {
+    raise Truncated(data.length())
+  }
+  let (lm_len, lm_off) = read_sec_buffer(data, 12)
+  let (nt_len, nt_off) = read_sec_buffer(data, 20)
+  let (dom_len, dom_off) = read_sec_buffer(data, 28)
+  let (user_len, user_off) = read_sec_buffer(data, 36)
+  let (ws_len, ws_off) = read_sec_buffer(data, 44)
   let flags = @crypto.read_u32le(data, 60)
-  let has_version = (flags & 0x02000000U) != 0U
-  let mic_at = if has_version { 72 } else { 64 }
+  let mic = match mic_offset(data) {
+    Some(at) => if data.length() >= at + 16 { slice(data, at, 16) } else { b"" }
+    None => b""
+  }
   {
     flags,
     lm_response: if lm_len == 0 {
@@ -346,11 +375,7 @@ pub fn parse_type3(data : Bytes) -> Type3 raise MessageError {
     domain: decode_utf16(slice(data, dom_off, dom_len)),
     user: decode_utf16(slice(data, user_off, user_len)),
     workstation: decode_utf16(slice(data, ws_off, ws_len)),
-    mic: if first >= mic_at + 16 {
-      slice(data, mic_at, 16)
-    } else {
-      b""
-    },
+    mic,
   }
 }
 

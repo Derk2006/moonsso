@@ -96,6 +96,28 @@ jobs:
           MIC=$(sed -n 's/^MIC      : //p' /tmp/mic.txt)
           test "${#MIC}" = "32"
 
+      - name: A server that asks for a mechListMIC completes in four requests
+        run: |
+          node _build/js/debug/build/cmd/moonsso/moonsso.js negotiate --mechlist-mic \
+            | tee /tmp/mechlist.txt
+          grep -q "^mechListMIC : " /tmp/mechlist.txt
+          test "$(grep -c '^Authorization: Negotiate ' /tmp/mechlist.txt)" = "2"
+          test "$(grep -c '^WWW-Authenticate: Negotiate ' /tmp/mechlist.txt)" = "2"
+          grep -q "^acceptor MIC: verified" /tmp/mechlist.txt
+          grep -q "^200 OK" /tmp/mechlist.txt
+          # The challenge asks for the MIC, the closing token reports completion
+          # and carries the acceptor's own MIC in [3].
+          grep '^WWW-Authenticate: Negotiate ' /tmp/mechlist.txt | head -1 \
+            | sed 's/^WWW-Authenticate: Negotiate //' | base64 -d > /tmp/ask.der
+          openssl asn1parse -inform DER -in /tmp/ask.der | tee /tmp/ask.txt
+          grep -q "ENUMERATED.*:03" /tmp/ask.txt
+          grep '^WWW-Authenticate: Negotiate ' /tmp/mechlist.txt | tail -1 \
+            | sed 's/^WWW-Authenticate: Negotiate //' | base64 -d > /tmp/final.der
+          openssl asn1parse -inform DER -in /tmp/final.der | tee /tmp/final.txt
+          grep -q "ENUMERATED.*:00" /tmp/final.txt
+          grep -q "cont \[ 3 \]" /tmp/final.txt
+          test "$(grep -c 'cont \[ 2 \]' /tmp/final.txt)" = "0"
+
       - name: The server names NTLMSSP in its first NegTokenTarg
         run: |
           grep '^WWW-Authenticate: Negotiate ' /tmp/negotiate.txt | tail -1 \

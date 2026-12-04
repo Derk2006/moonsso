@@ -164,3 +164,43 @@ test "request-mic and reject survive the round trip" {
     None => assert_true(false)
   }
 }
+
+///|
+/// The exact DER a `mechListMIC` is computed over. 30 0c — a SEQUENCE of 12
+/// bytes — holding 06 0a and the NTLMSSP OID.
+const MECH_LIST : Bytes = b"\x30\x0c\x06\x0a\x2b\x06\x01\x04\x01\x82\x37\x02\x02\x0a"
+
+///|
+test "the offered mechanism list is the DER a MIC is computed over" {
+  assert_eq(@crypto.to_hex(@spnego.mech_list_der()), @crypto.to_hex(MECH_LIST))
+  let init = @spnego.wrap_init(type1())
+  assert_eq(
+    @crypto.to_hex(@spnego.offered_mech_list(init)),
+    @crypto.to_hex(MECH_LIST),
+  )
+}
+
+///|
+test "a list with two mechanisms comes back exactly as sent" {
+  // Kerberos (1.2.840.113554.1.2.2, a nine-byte OID body), then NTLMSSP: the
+  // MIC covers both entries, so the acceptor must return the bytes that
+  // arrived rather than re-encode a single-mechanism list.
+  let two = b"\x30\x17\x06\x09\x2a\x86\x48\x86\xf7\x12\x01\x02\x02\x06\x0a\x2b\x06\x01\x04\x01\x82\x37\x02\x02\x0a"
+  let neg_init = @spnego.sequence(
+    @crypto.concat(
+      @spnego.context(0, two),
+      @spnego.context(2, @spnego.octet_string(type1())),
+    ),
+  )
+  let init = @spnego.tlv(
+    0x60,
+    @crypto.concat(
+      @spnego.oid(b"\x2b\x06\x01\x05\x05\x02"),
+      @spnego.context(0, neg_init),
+    ),
+  )
+  assert_eq(
+    @crypto.to_hex(@spnego.offered_mech_list(init)),
+    @crypto.to_hex(two),
+  )
+}

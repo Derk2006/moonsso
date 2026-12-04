@@ -4,16 +4,21 @@
 /// stack around them stays the caller's business.
 
 ///|
-/// UNICODE | OEM | REQUEST_TARGET | NTLM | ALWAYS_SIGN |
+/// UNICODE | OEM | REQUEST_TARGET | SIGN | NTLM | ALWAYS_SIGN |
 /// EXTENDED_SESSIONSECURITY | TARGET_INFO.
 ///
 /// `TARGET_INFO` is what tells the server to populate the challenge's AV
 /// pairs; without it a strict server may omit the timestamp and the SPN, and
 /// the blob then loses the binding those pairs provide.
-const CLIENT_FLAGS : UInt = 0x00888207U
+///
+/// `SIGN` is what makes the NTLM signature function produce a real keyed MAC
+/// instead of the all-zero placeholder SSPI uses when only `ALWAYS_SIGN` is
+/// set. A `mechListMIC` computed under the placeholder would be accepted and
+/// would protect nothing, so it is negotiated explicitly.
+const CLIENT_FLAGS : UInt = 0x00888217U
 
 ///|
-const SERVER_FLAGS : UInt = 0x20888201U
+const SERVER_FLAGS : UInt = 0x20888211U
 
 ///|
 fn le16(value : Int) -> Bytes {
@@ -97,6 +102,14 @@ pub struct Client {
   client_challenge : Bytes
   timestamp : UInt64
   flags : UInt
+  /// Exported session key of the last answer. Kept so the client can check the
+  /// acceptor's `mechListMIC`, which arrives after the answer was sent.
+  mut last_session_key : Bytes
+  /// Flags carried by the last authenticate message; the signing keys depend
+  /// on them, so the acceptor's MIC must be checked with the same value.
+  mut last_flags : UInt
+  /// The `mechListMIC` this client sent, empty when it sent none.
+  mut last_mech_list_mic : Bytes
 }
 
 ///|
@@ -110,6 +123,9 @@ pub fn Client::new(user : String, domain : String, password : String) -> Client 
     client_challenge: b"\x00\x00\x00\x00\x00\x00\x00\x00",
     timestamp: 0UL,
     flags: CLIENT_FLAGS,
+    last_session_key: b"",
+    last_flags: 0U,
+    last_mech_list_mic: b"",
   }
 }
 
@@ -132,6 +148,9 @@ pub fn Client::with_fixed_challenge(
     client_challenge,
     timestamp,
     flags: CLIENT_FLAGS,
+    last_session_key: b"",
+    last_flags: 0U,
+    last_mech_list_mic: b"",
   }
 }
 
@@ -146,6 +165,9 @@ pub fn Client::bare(self : Client) -> Client {
     client_challenge: self.client_challenge,
     timestamp: self.timestamp,
     flags: self.flags,
+    last_session_key: b"",
+    last_flags: 0U,
+    last_mech_list_mic: b"",
   }
 }
 
@@ -169,9 +191,33 @@ pub fn Client::start(self : Client) -> String {
 }
 
 ///|
+/// Whether the server's `NegTokenTarg` asks for a `mechListMIC`: either the
+/// `negState` is `request-mic` (RFC 4178 section 4.2.2), or the token already
+/// carries one, which obliges the initiator to answer in kind.
+fn challenge_wants_mic(token : Bytes) -> Bool {
+  let targ = @spnego.parse_neg_targ(token) catch { _ => return false }
+  let asks = match targ.state() {
+    Some(state) => state.to_int() == 3
+    None => false
+  }
+  if asks {
+    return true
+  }
+  match targ.mech_list_mic() {
+    Some(mic) => mic.length() > 0
+    None => false
+  }
+}
+
+///|
 /// The second `Authorization` value, built from the server's
 /// `WWW-Authenticate` header. The answer uses the scheme the server offered,
 /// so a server that skips SPNEGO still gets a bare NTLM message back.
+///
+/// Three things can end up in the answer: the NTLMv2 response, the message MIC
+/// when the challenge carries `MsvAvFlags` bit 1 or a timestamp, and the
+/// `mechListMIC` when the acceptor asked for it. The two MICs are different
+/// values over different bytes and are computed separately.
 pub fn Client::answer(self : Client, www_authenticate : String) -> String raise {
   let challenges = parse_challenges(www_authenticate)
   let challenge = match preferred(challenges) {
@@ -192,6 +238,14 @@ pub fn Client::answer(self : Client, www_authenticate : String) -> String raise 
     msg.server_challenge(),
     blob,
   )
+  let key = @ntlm.session_base_key(
+    self.user,
+    self.domain,
+    self.password,
+    first16(nt),
+  )
+  self.last_session_key = key
+  self.last_flags = self.flags
   let type3 = if msg.requires_mic() {
     // The MIC covers the negotiate message, the challenge and the answer, with
     // the MIC field itself zero while it is computed.
@@ -205,12 +259,6 @@ pub fn Client::answer(self : Client, www_authenticate : String) -> String raise 
       b"",
       self.flags,
       zero_mic,
-    )
-    let key = @ntlm.session_base_key(
-      self.user,
-      self.domain,
-      self.password,
-      first16(nt),
     )
     let mic = @ntlm.compute_mic(key, self.type1_token(), bare, unsigned)
     @ntlm.encode_type3_with_mic(
@@ -235,9 +283,58 @@ pub fn Client::answer(self : Client, www_authenticate : String) -> String raise 
     )
   }
   if self.spnego && same_scheme(challenge.scheme(), "Negotiate") {
-    authorization_header("Negotiate", @spnego.wrap_response(type3))
+    if challenge_wants_mic(challenge.token()) {
+      // Signing the mechanism list the client itself offered, with the
+      // exported session key and the client-to-server signing key.
+      let mic = @ntlm.mech_list_mic(key, self.flags, @spnego.mech_list_der())
+      self.last_mech_list_mic = mic
+      authorization_header(
+        "Negotiate",
+        @spnego.wrap_targ(type3, None, Some(mic)),
+      )
+    } else {
+      self.last_mech_list_mic = b""
+      authorization_header("Negotiate", @spnego.wrap_response(type3))
+    }
   } else {
+    self.last_mech_list_mic = b""
     authorization_header("NTLM", type3)
+  }
+}
+
+///|
+/// The `mechListMIC` the last answer carried, empty when it carried none.
+pub fn Client::mech_list_mic(self : Client) -> Bytes {
+  self.last_mech_list_mic
+}
+
+///|
+/// Check the acceptor's `mechListMIC`, which arrives in the `WWW-Authenticate`
+/// of the reply that ends the negotiation. A server that asked for a MIC and
+/// does not send its own is not rejected here — RFC 4178 makes the acceptor's
+/// MIC conditional — but one that sends a wrong value is.
+pub fn Client::verify_acceptor_mic(
+  self : Client,
+  www_authenticate : String,
+) -> Bool raise {
+  let challenges = parse_challenges(www_authenticate)
+  let challenge = match preferred(challenges) {
+    Some(c) => c
+    None => raise Malformed("no usable NTLM or Negotiate challenge")
+  }
+  let targ = @spnego.parse_neg_targ(challenge.token())
+  if self.last_session_key.length() != 16 {
+    return false
+  }
+  match targ.mech_list_mic() {
+    Some(mic) =>
+      @ntlm.verify_acceptor_mech_list_mic(
+        self.last_session_key,
+        self.last_flags,
+        @spnego.mech_list_der(),
+        mic,
+      )
+    None => false
   }
 }
 
@@ -250,8 +347,13 @@ pub struct Server {
   target_domain : String
   computer : String
   mic_required : Bool
+  mech_list_mic_required : Bool
   mut last_type1 : Bytes
   mut last_type2 : Bytes
+  /// The `MechTypeList` DER the client offered, taken from its NegTokenInit.
+  mut last_mech_list : Bytes
+  mut last_session_key : Bytes
+  mut last_flags : UInt
 }
 
 ///|
@@ -274,8 +376,12 @@ pub fn Server::new(
     target_domain: domain,
     computer: "SERVER",
     mic_required: false,
+    mech_list_mic_required: false,
     last_type1: b"",
     last_type2: b"",
+    last_mech_list: b"",
+    last_session_key: b"",
+    last_flags: 0U,
   }
 }
 
@@ -291,8 +397,35 @@ pub fn Server::require_mic(self : Server) -> Server {
     target_domain: self.target_domain,
     computer: self.computer,
     mic_required: true,
+    mech_list_mic_required: self.mech_list_mic_required,
     last_type1: b"",
     last_type2: b"",
+    last_mech_list: b"",
+    last_session_key: b"",
+    last_flags: 0U,
+  }
+}
+
+///|
+/// Ask the client for a `mechListMIC` as well (RFC 4178 section 5). The
+/// challenge goes out with `negState = request-mic`, `accept` refuses an answer
+/// that does not carry the value, and `finish_token` produces the acceptor's
+/// own MIC so the client can check the other direction.
+pub fn Server::require_mech_list_mic(self : Server) -> Server {
+  {
+    user: self.user,
+    domain: self.domain,
+    password: self.password,
+    challenge: self.challenge,
+    target_domain: self.target_domain,
+    computer: self.computer,
+    mic_required: self.mic_required,
+    mech_list_mic_required: true,
+    last_type1: b"",
+    last_type2: b"",
+    last_mech_list: b"",
+    last_session_key: b"",
+    last_flags: 0U,
   }
 }
 
@@ -304,7 +437,13 @@ pub fn Server::challenge_for(
   authorization : String,
 ) -> String raise {
   let request = parse_authorization(authorization)
-  self.last_type1 = @spnego.unwrap(request.token())
+  let token = request.token()
+  self.last_type1 = @spnego.unwrap(token)
+  self.last_mech_list = b""
+  if self.mech_list_mic_required {
+    // Verify against the bytes the client sent, not against our own encoding.
+    self.last_mech_list = @spnego.offered_mech_list(token) catch { _ => b"" }
+  }
   let type2 = @ntlm.encode_type2(
     SERVER_FLAGS,
     self.challenge,
@@ -313,9 +452,14 @@ pub fn Server::challenge_for(
   )
   self.last_type2 = type2
   if same_scheme(request.scheme(), "Negotiate") {
+    let state = if self.mech_list_mic_required {
+      @spnego.RequestMic
+    } else {
+      @spnego.AcceptIncomplete
+    }
     challenge_header_with_token(
       "Negotiate",
-      @spnego.wrap_challenge(type2, @spnego.AcceptIncomplete),
+      @spnego.wrap_challenge(type2, state),
     )
   } else {
     challenge_header_with_token("NTLM", type2)
@@ -323,10 +467,13 @@ pub fn Server::challenge_for(
 }
 
 ///|
-/// Check a client's answer against the password this server knows.
+/// Check a client's answer against the password this server knows: the NTLMv2
+/// proof, the message MIC when one was demanded, and the `mechListMIC` when the
+/// challenge asked for it.
 pub fn Server::accept(self : Server, authorization : String) -> Bool raise {
   let request = parse_authorization(authorization)
-  let bare = @spnego.unwrap(request.token())
+  let token = request.token()
+  let bare = @spnego.unwrap(token)
   let msg = @ntlm.parse_type3(bare)
   let proof_ok = @ntlm.verify_response(
     self.user,
@@ -338,14 +485,54 @@ pub fn Server::accept(self : Server, authorization : String) -> Bool raise {
   if !proof_ok {
     return false
   }
+  let key = @ntlm.session_base_key(
+    self.user,
+    self.domain,
+    self.password,
+    first16(msg.nt_response()),
+  )
+  self.last_session_key = key
+  self.last_flags = msg.flags()
   if self.mic_required {
-    let key = @ntlm.session_base_key(
-      self.user,
-      self.domain,
-      self.password,
-      first16(msg.nt_response()),
-    )
-    return @ntlm.verify_mic(key, self.last_type1, self.last_type2, bare)
+    if !@ntlm.verify_mic(key, self.last_type1, self.last_type2, bare) {
+      return false
+    }
+  }
+  if self.mech_list_mic_required {
+    if self.last_mech_list.length() == 0 {
+      return false
+    }
+    let targ = @spnego.parse_neg_targ(token) catch { _ => return false }
+    let mic = match targ.mech_list_mic() {
+      Some(value) => value
+      None => return false
+    }
+    if !@ntlm.verify_mech_list_mic(key, msg.flags(), self.last_mech_list, mic) {
+      return false
+    }
   }
   true
+}
+
+///|
+/// The acceptor's closing `NegTokenTarg`: `accept-completed` plus its own
+/// `mechListMIC`. Over HTTP this travels in the `WWW-Authenticate` of the
+/// reply that ends the negotiation, and the client's next request carries an
+/// empty `Negotiate` token to collect the `200`.
+pub fn Server::finish_token(self : Server) -> String raise {
+  if !self.mech_list_mic_required {
+    raise Malformed("finish_token: this server did not ask for a mechListMIC")
+  }
+  if self.last_session_key.length() != 16 || self.last_mech_list.length() == 0 {
+    raise Malformed("finish_token: no accepted session to finish")
+  }
+  let mic = @ntlm.acceptor_mech_list_mic(
+    self.last_session_key,
+    self.last_flags,
+    self.last_mech_list,
+  )
+  challenge_header_with_token(
+    "Negotiate",
+    @spnego.wrap_final(@spnego.AcceptCompleted, mic),
+  )
 }

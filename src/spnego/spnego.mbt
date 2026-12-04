@@ -53,10 +53,81 @@ fn copy_range(data : Bytes, start : Int, length : Int) -> Bytes {
 }
 
 ///|
+/// The DER of the `MechTypeList` this library offers: a SEQUENCE holding the
+/// NTLMSSP OID. This is the byte string a `mechListMIC` is computed over, so
+/// `wrap_init` and the MIC both go through here rather than each building its
+/// own encoding — two encoders that agree today can disagree after an edit.
+pub fn mech_list_der() -> Bytes {
+  sequence(oid(OID_NTLMSSP))
+}
+
+///|
+/// The `MechTypeList` an incoming `NegTokenInit` carried, as the exact DER
+/// bytes it arrived in.
+///
+/// A `mechListMIC` covers what the initiator sent, not what this library would
+/// have encoded, so an acceptor has to check against these bytes rather than
+/// against `mech_list_der()`. A peer that offers two mechanisms would otherwise
+/// be rejected for a MIC it computed correctly.
+pub fn offered_mech_list(token : Bytes) -> Bytes raise DerError {
+  if token.length() < 2 {
+    raise Truncated(token.length())
+  }
+  let mut start = 0
+  let mut node = read_tlv(token, 0)
+  if node.tag() == 0x60 {
+    let mech = read_tlv(token, node.content())
+    if mech.tag() != 0x06 {
+      raise BadTag(mech.tag(), 0x06)
+    }
+    start = mech.content() + mech.length()
+    node = read_tlv(token, start)
+  }
+  // Peel `[0]` wrappers until a SEQUENCE is reached. A NegTokenInit is one,
+  // and so is the MechTypeList inside it; which one it is becomes clear from
+  // what the sequence holds.
+  while node.tag() == 0xA0 || node.tag() == 0xA1 {
+    start = node.content()
+    node = read_tlv(token, start)
+  }
+  if node.tag() != 0x30 {
+    raise BadTag(node.tag(), 0x30)
+  }
+  if node.length() == 0 {
+    raise MissingToken
+  }
+  let first = read_tlv(token, node.content())
+  if first.tag() == 0x06 {
+    // This sequence is the MechTypeList itself.
+    return copy_range(token, start, node.content() - start + node.length())
+  }
+  // A NegTokenInit: find its `[0] mech_types` field and return that sequence
+  // together with its own header, which is what the MIC covers.
+  let end = node.content() + node.length()
+  let mut cursor = node.content()
+  while cursor < end {
+    let field = read_tlv(token, cursor)
+    if field.tag() == 0xA0 {
+      let inner_start = field.content()
+      let inner = read_tlv(token, inner_start)
+      if inner.tag() == 0x30 {
+        return copy_range(
+          token,
+          inner_start,
+          inner.content() - inner_start + inner.length(),
+        )
+      }
+    }
+    cursor = field.content() + field.length()
+  }
+  raise MissingToken
+}
+
+///|
 /// The client's opening message: GSS-API wrapper around a NegTokenInit whose
 /// only offered mechanism is NTLMSSP.
 pub fn wrap_init(ntlm_token : Bytes) -> Bytes {
-  let mech_types = sequence(oid(OID_NTLMSSP))
+  let mech_types = mech_list_der()
   let neg_init = sequence(
     @crypto.concat(context(0, mech_types), context(2, octet_string(ntlm_token))),
   )
@@ -301,10 +372,11 @@ pub fn parse_neg_targ(token : Bytes) -> NegTarg raise DerError {
 /// sends and forbids it in later ones; callers that are not the acceptor pass
 /// `None`.
 ///
-/// The MIC is carried, not computed: RFC 4178 ties it to the GSS mechanism's
-/// own key and to the DER of the offered mechanism list, and getting that
-/// wrong is worse than saying so. The NTLM message MIC inside the token is a
-/// different value, and that one is computed and verified in `src/ntlm`.
+/// The MIC value is computed by `src/ntlm` — `mech_list_mic` over
+/// `mech_list_der()` for the initiator, `acceptor_mech_list_mic` for the
+/// acceptor — because RFC 4178 hands the value to the GSS mechanism, and the
+/// mechanism here is NTLM. Passing a MIC this layer invented would be worse
+/// than passing none.
 pub fn wrap_targ_with_mech(
   ntlm_token : Bytes,
   state : NegState?,
@@ -337,6 +409,22 @@ pub fn wrap_targ(
   mech_list_mic : Bytes?,
 ) -> Bytes {
   wrap_targ_with_mech(ntlm_token, state, None, mech_list_mic)
+}
+
+///|
+/// The acceptor's last `NegTokenTarg`: `negState` and its own `mechListMIC`,
+/// with no `responseToken` — the negotiation has no further NTLM message to
+/// carry, and an empty `[2]` would be a field where RFC 4178 allows none.
+pub fn wrap_final(state : NegState, mech_list_mic : Bytes) -> Bytes {
+  tlv(
+    0xA1,
+    sequence(
+      @crypto.concat(
+        context(0, enumerated(state.to_int())),
+        context(3, octet_string(mech_list_mic)),
+      ),
+    ),
+  )
 }
 
 ///|
