@@ -28,7 +28,7 @@ CI 用的工具链比本地新，这一点是有意的：0.1.0 时期本地看�
 | 6 | CLI 能读懂挑战 | `moonsso type2 <type2-base64>` | 打印标志位、挑战、目标名与 AV 对 |
 | 7 | 自己应答、自己校验 | `moonsso respond ...` 后 `moonsso verify ...` | `result   : ok`（错密码为 `fail`） |
 | 8 | SPNEGO 可被独立解析器读懂 | `openssl asn1parse` 解析 `moonsso spnego` 的输出 | 见下方结构 |
-| 9 | HTTP 会话走到 200 | `moonsso negotiate` | 2 条 `Authorization`、1 条 `WWW-Authenticate`、`200 OK` |
+| 9 | HTTP 会话走到 200 | `moonsso negotiate` | 2 条 `Authorization`、2 条 `WWW-Authenticate`（首条不带令牌）、`200 OK` |
 | 10 | 会话里的 proof 可独立复算 | `python3 scripts/verify_ntlmv2.py <negotiate-output>` | `result         : ok` |
 | 11 | 发布物在空工程可用 | 新建工程 + `moon update` + `moon test` | 见「发布物在干净工程里」 |
 | 12 | 要求 MIC 的挑战能签名并校验 | `moonsso negotiate --mic` | 打印 16 字节 MIC，`200 OK` |
@@ -83,7 +83,7 @@ CI 用的工具链比本地新，这一点是有意的：0.1.0 时期本地看�
 | `ntlmv2_hash` 用 `String::to_upper`，它只处理 ASCII：`josé` 变成 `JOSé`，而 Windows 会把账号名大写后再算哈希 | 按 MS-NLMP 3.1.5.1.3 使用 Unicode 简单大写表（`upper.mbt` + `upper_table.mbt`，由 `scripts/gen_upper_table.py` 生成）；`scripts/check_unicode_hash.py` 用自带 MD4 独立复算 |
 | 大写表必须是「一进一出」：Python 的 `str.upper()` 把 `ß` 变成 `SS`，Windows 不做这个全量映射 | 生成器只收单码点映射，`straße` 保持 `STRAßE`；测试向量固定了这一点 |
 | `parse_type2` 要求 48 字节，MS-NLMP 2.2.1.2 里 `TargetInfoFields` 是可选的，合法的 40 字节挑战被当成截断 | 最低长度改 40；由 `NEGOTIATE_TARGET_INFO` 位决定是否读该字段，避免把紧随其后的 Version 读成安全缓冲区 |
-| Version 的 build 字段字节序反了：19041（0x4A61）写成 `4A 61`，即 build 24906 | 改为 `61 4A`，并补偏移 33/34/35 的断言 |
+| Version 的 build 字段字节序反了：19041（0x4A61）写成 `4A 61`，即 build 24906 | 改为 `61 4A`，测试固定 32/33/34/35/39 五个偏移的字节 |
 | 客户端不核对 `supportedMech`；`answer` 在 client challenge 长度不对时于 `make_blob` 里 abort；失败后仍留着上一次的会话密钥 | 核对 OID（RFC 4178 4.2.2）；长度不对抛 `Malformed`；`answer` 开头清状态、报文构造完成后才发布密钥与 flags；未协商 `UNICODE` 的挑战直接拒绝，因为本库只编码 UTF-16 |
 | 未调用 `challenge_for` 的 `Server` 也能校验 proof 并接受，等于跳过挑战步骤 | `accept` 在 `last_type2` 为空时直接返回 false |
 | `encode_type3_with_mic` 对非 16 字节的 MIC 静默产出无 MIC 报文；`write_sec_buffer` 对超过 65535 的字段只写低 16 位 | MIC 长度非法即 abort；安全缓冲区长度超出 16 位即 abort，不再截断 |
@@ -280,12 +280,16 @@ NTLM 报文，用 pyspnego 的 `ntowfv1` / `ntowfv2` / `signkey` / `sign` 从口
 |---|---|---|---|---|
 | 普通挑战 | `negotiate` | 168 | 64 | 无 |
 | 要求消息 MIC | `negotiate --mic` | 204 | 80 | `64..80` |
-| 要求机制列表 MIC | `negotiate --mechlist-mic` | 224 | 80 | `64..80` |
+| 要求机制列表 MIC | `negotiate --mechlist-mic` | 204 | 80 | `64..80` |
 
-三个案例的 `NegotiateFlags` 都是 `0x00888211`：`UNICODE`、`SIGN`、
-`ALWAYS_SIGN`、`NTLM`、`ESS`、`TARGET_INFO` 的并集，也就是双方协商出来的
-那个交集；`0x00888217` 是 0.4.0 材料里客户端单方面提议的集合，0.4.1 起不再
-原样回送。
+机制列表案例的整条 SPNEGO 令牌是 236 字节：12 字节头 + 204 字节 type 3 +
+20 字节 `[3]` 的 TLV；`openssl asn1parse` 里 `A2` 内的 `OCTET STRING` 长度是
+`0xCC`，即 204，与表里的数字一致。
+
+三个案例的 `NegotiateFlags` 都是 `0x00888211`，由 `UNICODE`、`SIGN`、
+`ALWAYS_SIGN`、`NTLM`、`ESS`、`TARGET_INFO` 六个位组成，也就是双方各自
+支持的标志位取交集的结果；`0x00888217` 是 0.4.0 材料里客户端单方面提议的
+集合，0.4.1 起不再原样回送。
 
 `scripts/check_blob_fields.py` 对第二个案例断言：
 

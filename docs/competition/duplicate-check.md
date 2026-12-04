@@ -59,7 +59,7 @@ TLS 与企业级密码学原语集合。本项目的 MD4/MD5/HMAC-MD5/RC4 是内
 ## 上游与实现方式
 
 - 规范：MS-NLMP、RFC 4178、RFC 4559、RFC 1320/1321/2202。
-- 测试向量来自规范本身；互操作样本来自两个独立实现：`node-ntlm-client` 生成的一条 type 3，以及 `pyspnego` 0.13 生成的一条带 MIC 的 type 3，均已固化为 fixture 并在测试注释中注明来源。
+- 测试向量来自规范本身；互操作样本来自两个独立实现：`node-ntlm-client` 生成的一条 type 3，以及 `pyspnego` 0.13 生成的两条（一条带 MIC 的 type 3、一条对 `request-mic` 挑战的 SPNEGO 应答），均已固化为 fixture 并在测试注释中注明来源。
 - 实现方式：按规范独立重写，未复制任何现有实现源码。
 
 ## 决策
