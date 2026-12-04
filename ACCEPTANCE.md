@@ -49,7 +49,8 @@ CI 用的工具链比本地新，这一点是有意的：0.1.0 时期本地看�
 ## 0.4.1 复核修正
 
 第四轮审查对照 MS-NLMP 3.1.5.2.1（客户端收到挑战）与 3.2.5.1.2（服务端收到应答）
-逐字段走了一遍，改了七处；每一处都有测试或断言固定，没有只改注释的项。
+逐字段走了一遍，改了七处协议行为，外加 CLI 三处；每一条都有测试或断言固定，
+没有只改注释的项。
 
 | 问题 | 修正 |
 |---|---|
@@ -57,7 +58,7 @@ CI 用的工具链比本地新，这一点是有意的：0.1.0 时期本地看�
 | 签名时不在 blob 里置 `MsvAvFlags` 的 `0x2`，对端无从知道消息自称带 MIC | `with_av_flags` 替换（而不是追加）AV 6 并置位；`blob_claims_mic` 供服务端读这个自称 |
 | 服务端只看 `mic_required`，不看消息自称 | `accept` 在 `claims_mic || mic_required` 时都校验 MIC；声称了却对不上即拒绝 |
 | `encode_type3` 用客户端提议的全集 `0x00888217` | 改用协商结果 `client & (server \| target-type)` 再加 UNICODE，实测 `0x00888211`；`last_flags` 与报文一致 |
-| `accept` 失败后 `last_session_key` 仍留着，`finish_token` 会给未通过的会话发 `accept-completed` | 进入检查前清零，七项检查全过才写入 |
+| `accept` 失败后 `last_session_key` 仍留着，`finish_token` 会给未通过的会话发 `accept-completed` | 进入检查前清零，全部检查通过后才写入 |
 | 对端可控的 flags 能触发 `mac` 里的断言 → panic | 新增 `can_sign`；三处签名路径先判后拒，畸形报文只能得到 `false` 或 `Malformed` |
 | `char_at` 对非 BMP 字符 `unwrap`，HTTP 头里一个 emoji 就让进程 trap | `to_char()` 返回 `None` 时用 `U+FFFD` 兜底 |
 | CLI：缺位置参数 panic、错误打印两遍、`respond` 的标志位漏了 SIGN | `positional()` 报 `missing argument`；`fail` 只打印一次；标志位改 `0x00888217` |
