@@ -41,7 +41,7 @@ CI 用的工具链比本地新，这一点是有意的：0.1.0 时期本地看�
 | 19 | 服务端要求机制列表 MIC 时会话能走完 | `moonsso negotiate --mechlist-mic` | 4 次请求，`request-mic` → 应答 → `accept-completed` → `200 OK` |
 | 20 | 独立实现的 `mechListMIC` 被本库接受 | `moon test`（`src/http/interop_mechlist_test.mbt`） | pyspnego 客户端的应答通过 `Server::accept` |
 | 21 | 服务端回程 MIC 能被客户端校验 | `moonsso negotiate --mechlist-mic` | `acceptor MIC: verified` |
-| 22 | blob 的时间取挑战的 `MsvAvTimestamp` | `moon test` + `scripts/interop_pyspnego.py` | 向量 `0x01D31E2C1B2A3C00` 逐字节相同；互操作里 `134408630238872190` |
+| 22 | blob 的时间取挑战的 `MsvAvTimestamp` | `moon test` + `scripts/interop_pyspnego.py` | 向量 `0x01D31E2C1B2A3C00` 逐字节相同；互操作一次运行的值为 `134408630238872190`（随运行时刻变化） |
 | 23 | 带 MIC 的应答在 blob 里置 `MsvAvFlags` 的 `0x2` 位 | `python3 scripts/check_blob_fields.py <negotiate --mic 输出>` | `MsvAvFlags : 0x00000002`，`result : ok` |
 | 24 | 消息自称带 MIC 时服务端就校验 | `moon test`（`src/http/conversation_wbtest.mbt`） | 把 MIC 清零后 `accept` 返回 false |
 | 25 | 不能签名的标志位被拒绝而不是断言 | 同上 | 去掉 `0x00080000` 后 `accept` 返回 false，进程不 panic |
@@ -199,7 +199,7 @@ server challenge : 3955baf4d1bedb37        (每次运行随机)
 target name      : LAPTOP-8QLRM4PG
 av pairs         : 110 bytes
 type3 bytes      : 274
-blob timestamp   : 134408630238872190 (echoes the challenge)
+blob timestamp   : 134408630238872190 (echoes the challenge; 随运行时刻变化)
 acceptor         : accepted
 blob MIC flag    : present
 signed answer    : accepted
