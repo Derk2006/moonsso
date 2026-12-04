@@ -36,7 +36,7 @@ CI 用的工具链比本地新，这一点是有意的：0.1.0 时期本地看�
 | 14 | 独立实现生成的 MIC 被本库校验 | `moon test`（`src/ntlm/interop_mic_test.mbt`） | 通过；篡改 type 1 即失败 |
 | 15 | 本库的签名应答被独立实现接受 | `moonsso answer`（pyspnego 发挑战） | `signed answer : accepted` |
 | 16 | 服务端首个 `NegTokenTarg` 带 `supportedMech` | `openssl asn1parse` 解析挑战 | `cont [1]` 内是 `1.3.6.1.4.1.311.2.2.10` |
-| 17 | 持续集成 | GitHub Actions，提交 `6dc1565`（run `47286053430`） | 22 个步骤全部 success |
+| 17 | 持续集成 | GitHub Actions，提交 `2bd7cb6`（run `47287266726`） | 22 个步骤全部 success |
 | 18 | `mechListMIC` 的值与独立实现逐字节一致 | `moon test`（`src/ntlm/sign_test.mbt`） | 客户端/服务端两个方向的 16 字节值均与 pyspnego 相同 |
 | 19 | 服务端要求机制列表 MIC 时会话能走完 | `moonsso negotiate --mechlist-mic` | 4 次请求，`request-mic` → 应答 → `accept-completed` → `200 OK` |
 | 20 | 独立实现的 `mechListMIC` 被本库接受 | `moon test`（`src/http/interop_mechlist_test.mbt`） | pyspnego 客户端的应答通过 `Server::accept` |
@@ -57,9 +57,8 @@ CI 用的工具链比本地新，这一点是有意的：0.1.0 时期本地看�
 | 35 | 非 8 字节的 client challenge 是错误，不是 panic | 同上 | `answer` 抛 `Malformed` |
 | 36 | 选项缺值时报错 | `moonsso respond --challenge … --password` | `moonsso: missing value for --password` |
 | 37 | 未协商 `UNICODE` 的挑战被拒绝 | `moon test`（`src/http/http_test.mbt`） | `answer` 抛 `Malformed`；不会发出会被当作 OEM 读的 UTF-16 名字 |
-
 | 38 | 32 位边界的安全缓冲区偏移被拒绝而不 panic | `moon test`（`message_test.mbt`） | 5 个偏移值 × 6 个缓冲区全部抛 `BadField`；40 字节报文即可触发，测试进程不中止 |
-| 39 | 超出 16 位的 AV 对被拒绝而不截断 | `av_pair` 的长度断言 | 与 0.4.3 的安全缓冲区同类，id 或值过长即 abort |
+| 39 | 超出 16 位的 AV 对被拒绝而不截断 | `Server::challenge_for` 传入超长域名 | abort，不发出一个后续偏移全错的挑战（panic 不可捕获，故无单元测试） |
 
 ## 0.4.4 复核修正
 
