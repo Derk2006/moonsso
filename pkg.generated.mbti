@@ -12,6 +12,8 @@ pub fn acceptor_mech_list_mic(Bytes, UInt, Bytes) -> Bytes
 
 pub fn authorization_header(String, Bytes) -> String
 
+pub fn can_sign(UInt) -> Bool
+
 pub fn challenge_header(String) -> String
 
 pub fn challenge_header_with_token(String, Bytes) -> String
