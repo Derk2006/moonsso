@@ -96,6 +96,9 @@ jobs:
           MIC=$(sed -n 's/^MIC      : //p' /tmp/mic.txt)
           test "${#MIC}" = "32"
 
+      - name: The signed answer records its MIC and the challenge's time
+        run: python3 scripts/check_blob_fields.py /tmp/mic.txt
+
       - name: A server that asks for a mechListMIC completes in four requests
         run: |
           node _build/js/debug/build/cmd/moonsso/moonsso.js negotiate --mechlist-mic \

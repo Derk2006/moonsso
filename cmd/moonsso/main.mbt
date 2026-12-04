@@ -33,7 +33,7 @@ fn usage() -> Unit {
   println("  --spnego                   also print an Authorization value")
   println("  --client-challenge <hex>   8 bytes, default 0000000000000000")
   println("  --target-info <hex>        AV pairs without the end-of-list pair")
-  println("  --timestamp <filetime>     Windows FILETIME, default 0")
+  println("  --timestamp <filetime>     default: the challenge's MsvAvTimestamp, else 0")
   println("  --workstation <name>       default empty")
   println("")
   println(
@@ -44,19 +44,28 @@ fn usage() -> Unit {
   println("answer options:")
   println("  --www <header>             the WWW-Authenticate value, required")
   println("  --client-challenge <hex>   8 bytes, default 0000000000000000")
-  println("  --timestamp <filetime>     blob timestamp, default 0")
+  println("  --timestamp <filetime>     default: the challenge's MsvAvTimestamp, else 0")
   println("  --bare                     answer with NTLM instead of Negotiate")
 }
 
 ///|
 fn fail(message : String) -> Unit raise {
-  println("error: " + message)
   raise Failure(message)
 }
 
 ///|
-fn hex_digit(c : Char) -> Int? {
-  let v = c.to_int()
+/// A required positional argument. Indexing `rest[0]` directly traps on an
+/// empty array, which turns a missing argument into a stack trace instead of
+/// the usage message the caller needs.
+fn positional(args : Array[String], at : Int, what : String) -> String raise {
+  if at >= args.length() {
+    fail("missing argument: " + what)
+  }
+  args[at]
+}
+
+///|
+fn hex_digit(c : Char) -> Int? {  let v = c.to_int()
   if v >= 48 && v <= 57 {
     return Some(v - 48)
   }
@@ -172,6 +181,7 @@ fn cmd_respond(args : Array[String]) -> Unit raise {
   let mut client_challenge : Bytes = b"\x00\x00\x00\x00\x00\x00\x00\x00"
   let mut target_info : Bytes = b""
   let mut timestamp = 0UL
+  let mut timestamp_given = false
   let mut workstation = ""
   let mut spnego = false
   let mut i = 0
@@ -190,7 +200,10 @@ fn cmd_respond(args : Array[String]) -> Unit raise {
       "--challenge" => challenge = parse_hex(value)
       "--client-challenge" => client_challenge = parse_hex(value)
       "--target-info" => target_info = parse_hex(value)
-      "--timestamp" => timestamp = parse_u64(value)
+      "--timestamp" => {
+        timestamp = parse_u64(value)
+        timestamp_given = true
+      }
       "--workstation" => workstation = value
       _ => fail("unknown option " + key)
     }
@@ -202,14 +215,25 @@ fn cmd_respond(args : Array[String]) -> Unit raise {
   if client_challenge.length() != 8 {
     fail("--client-challenge must be 8 bytes")
   }
+  // MS-NLMP 3.1.5.2.1: a blob built for a challenge that carried a timestamp
+  // must use that timestamp. A caller who extracted the AV pairs but not the
+  // separate number would otherwise send a blob whose two time fields
+  // disagree, which a Windows server rejects as a replay.
+  if !timestamp_given {
+    timestamp = match @ntlm.av_timestamp_of(target_info) {
+      Some(value) => value
+      None => 0UL
+    }
+  }
   let blob = @ntlm.make_blob(timestamp, client_challenge, target_info)
   let nt = @ntlm.ntlmv2_response(user, domain, password, challenge, blob)
   let lm = @ntlm.lmv2_response(
     user, domain, password, challenge, client_challenge,
   )
-  // UNICODE, NTLM, ALWAYS_SIGN, EXTENDED_SESSION_SECURITY, REQUEST_TARGET and
-  // TARGET_INFO: the same set the HTTP client negotiates.
-  let flags : UInt = 0x00888207U
+  // UNICODE, OEM, REQUEST_TARGET, SIGN, NTLM, ALWAYS_SIGN,
+  // EXTENDED_SESSION_SECURITY and TARGET_INFO: the same set `Client` offers,
+  // so a hand-built answer has the same shape as the HTTP client's.
+  let flags : UInt = 0x00888217U
   let type3 = @ntlm.encode_type3(user, domain, workstation, lm, nt, b"", flags)
   println("ntlmv2 response: " + @crypto.to_hex(nt))
   println("type3 (base64):" + @ntlm.token_to_header(type3))
@@ -371,7 +395,7 @@ fn cmd_negotiate(args : Array[String]) -> Unit raise {
       "--user" => user = value
       "--domain" => domain = value
       "--password" => password = value
-      _ => ()
+      _ => fail("unknown option " + key)
     }
     i = i + 2
   }
@@ -482,16 +506,17 @@ fn main {
         let client = @http.Client::new("", "", "")
         println(@ntlm.token_to_header(client.type1_token()))
       }
-      "type2" => cmd_type2(rest[0])
+      "type2" => cmd_type2(positional(rest, 0, "base64 type 2 token"))
       "respond" => cmd_respond(rest)
       "verify" => cmd_verify(rest)
-      "spnego" => cmd_spnego(rest[0])
-      "unwrap" => cmd_unwrap(rest[0])
+      "spnego" => cmd_spnego(positional(rest, 0, "base64 type 1 token"))
+      "unwrap" => cmd_unwrap(positional(rest, 0, "base64 token"))
       "answer" => cmd_answer(rest)
       "negotiate" => cmd_negotiate(rest)
       _ => usage()
     }
   } catch {
-    e => println("failed: " + e.to_string())
+    Failure(message) => println("moonsso: " + message)
+    e => println("moonsso: " + e.to_string())
   }
 }

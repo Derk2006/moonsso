@@ -26,6 +26,17 @@ pub fn write_u64le(
 }
 
 ///|
+/// Little-endian 64-bit read, used for FILETIME timestamps and for the
+/// timestamp AV pair.
+pub fn read_u64le(data : Bytes, offset : Int) -> UInt64 {
+  let mut value = 0UL
+  for i = 0; i < 8; i = i + 1 {
+    value = value | (data[offset + i].to_int().to_uint64() << (i * 8))
+  }
+  value
+}
+
+///|
 /// Little-endian 32-bit read, exposed for the message parsers.
 pub fn read_u32le(data : Bytes, offset : Int) -> UInt {
   data[offset].to_int().reinterpret_as_uint() |

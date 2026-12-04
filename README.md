@@ -58,6 +58,10 @@ challenge, and until now there was nothing in the ecosystem that could.
 - **Sockets.** The HTTP layer works on header values, not on connections. What
   to do with a 401 is the caller's loop; what to put in the header is this
   library's job.
+- **Replay policy.** `Server` verifies the proof, the MIC and the mechanism
+  list, but it has no clock, so it does not reject a blob whose timestamp is
+  outside a maximum skew. A deployment that keeps accounts must add that check
+  next to the credential store.
 
 ## Install
 
@@ -101,7 +105,9 @@ demo is reproducible. A real connection should pass fresh values —
 filetime)` — because the library does not read a clock or an entropy source
 (the wasm-gc backend has no entropy source in the standard library). The
 parameters are not a testing-only hook; they are how randomness enters the
-protocol.
+protocol. When the challenge carries `MsvAvTimestamp`, that value replaces the
+timestamp argument: MS-NLMP 3.1.5.2.1 makes the server's time the blob's time,
+and a server that sent one compares the two.
 
 The same code with `.bare()` keeps the whole exchange on plain `NTLM`; the
 default client follows whichever scheme the server used.
@@ -145,6 +151,16 @@ let server = @moonsso.Server::new("User", "Domain", "Password", challenge).requi
 moonsso negotiate        # no MIC: the challenge does not ask for one
 moonsso negotiate --mic  # the challenge asks, the answer carries 16 bytes
 ```
+
+Signing also changes the blob, and both changes are part of the answer the
+server checks: the Timestamp field takes the value of the challenge's
+`MsvAvTimestamp` when there is one, and `MsvAvFlags` gets bit 0x2 so the
+acceptor can tell a signed message from an unsigned one. A client that sent a
+MIC without setting that bit would be accepted by servers that trust their own
+configuration and quietly ignored by those that trust the message — the
+difference CVE-2019-1040 is made of. `Server::accept` therefore verifies a MIC
+the blob claims even when the server did not require one, and refuses a
+demanded MIC the blob does not acknowledge.
 
 The value is HMAC-MD5 over the negotiate message, the challenge and the
 authenticate message, keyed by the exported session key, with the MIC field
@@ -205,8 +221,8 @@ moonsso respond --user User --domain Domain --password Password \
 
 ```
 ntlmv2 response: ef708ba61dcf311ac7d78604310b4f1f01010000000000000000000000000000aaaaaaaaaaaaaaaa0000000002000c0044004f004d00410049004e0001000c0053004500520056004500520000000000000000
-type3 (base64):TlRMTVNTUAADAAAAGAAYAFQAAABTAFMAbAAAAAwADABAAAAACAAIAEwAAAAAAAAAVAAAAAAAAAC/AAAAB4KIAEQAbwBtAGEAaQBuAFUAcwBlAHIAhsNQl6yc7BAlVHZKV8zMGaqqqqqqqqqq73CLph3PMRrH14YEMQtPHwEBAAAAAAAAAAAAAAAAAACqqqqqqqqqqgAAAAACAAwARABPAE0AQQBJAE4AAQAMAFMARQBSAFYARQBSAAAAAAAAAAA=
-authorization : Negotiate oYHIMIHFooHCBIG/TlRMTVNTUAADAAAAGAAYAFQAAABTAFMAbAAAAAwADABAAAAACAAIAEwAAAAAAAAAVAAAAAAAAAC/AAAAB4KIAEQAbwBtAGEAaQBuAFUAcwBlAHIAhsNQl6yc7BAlVHZKV8zMGaqqqqqqqqqq73CLph3PMRrH14YEMQtPHwEBAAAAAAAAAAAAAAAAAACqqqqqqqqqqgAAAAACAAwARABPAE0AQQBJAE4AAQAMAFMARQBSAFYARQBSAAAAAAAAAAA=
+type3 (base64):TlRMTVNTUAADAAAAGAAYAFQAAABTAFMAbAAAAAwADABAAAAACAAIAEwAAAAAAAAAVAAAAAAAAAC/AAAAF4KIAEQAbwBtAGEAaQBuAFUAcwBlAHIAhsNQl6yc7BAlVHZKV8zMGaqqqqqqqqqq73CLph3PMRrH14YEMQtPHwEBAAAAAAAAAAAAAAAAAACqqqqqqqqqqgAAAAACAAwARABPAE0AQQBJAE4AAQAMAFMARQBSAFYARQBSAAAAAAAAAAA=
+authorization : Negotiate oYHIMIHFooHCBIG/TlRMTVNTUAADAAAAGAAYAFQAAABTAFMAbAAAAAwADABAAAAACAAIAEwAAAAAAAAAVAAAAAAAAAC/AAAAF4KIAEQAbwBtAGEAaQBuAFUAcwBlAHIAhsNQl6yc7BAlVHZKV8zMGaqqqqqqqqqq73CLph3PMRrH14YEMQtPHwEBAAAAAAAAAAAAAAAAAACqqqqqqqqqqgAAAAACAAwARABPAE0AQQBJAE4AAQAMAFMARQBSAFYARQBSAAAAAAAAAAA=
 ```
 
 Check one that arrived from a client, straight from the header:
@@ -299,12 +315,15 @@ moon test
 
 ## Status
 
-0.4.0, December 2026. The client response, the server check, the MIC, the
+0.4.1, December 2026. The client response, the server check, the MIC, the
 `mechListMIC` in both directions and the HTTP conversation work in SPNEGO and
-bare NTLM; Kerberos is the next milestone. 0.4.0 adds the mechanism-level
-signature function (MS-NLMP 3.4.5), `request-mic` handling, the four-request
-HTTP round it implies, and reads the MIC position from the payload offset
-rather than from a flag some peers set without writing the field.
+bare NTLM; Kerberos is the next milestone. 0.4.1 is a correctness pass over
+0.4.0: the client uses the challenge's `MsvAvTimestamp` and records the MIC in
+`MsvAvFlags`, the authenticate message carries the negotiated flags rather
+than the whole offer, the acceptor verifies a MIC the message claims, and
+flags that cannot be signed are a rejection instead of an assertion. 0.4.0
+added the mechanism-level signature function (MS-NLMP 3.4.5), `request-mic`
+handling and the four-request HTTP round it implies.
 
 ## License
 

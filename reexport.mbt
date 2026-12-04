@@ -13,6 +13,7 @@ pub using @ntlm {
   compute_mic,
   verify_mic,
   signing_key,
+  can_sign,
   mac,
   verify_mac,
   mech_list_mic,

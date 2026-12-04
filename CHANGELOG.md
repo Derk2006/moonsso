@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.4.1
+
+- The client uses the challenge's `MsvAvTimestamp` as the NTLMv2 blob's Time.
+  MS-NLMP 3.1.5.2.1 is explicit: the server's value when present, the current
+  time otherwise. A blob stamped 1970 is rejected by a Windows server whose
+  clock is anywhere near the present, even when the password is right.
+- A signed answer sets `MsvAvFlags` bit 0x2 in the blob. MS-NLMP 3.2.5.1.2
+  defines "this message carries a MIC" by that bit, so without it an acceptor
+  that trusts the message never checks the MIC — the shape of CVE-2019-1040.
+  `Server::accept` now verifies a MIC the blob claims even when the server did
+  not ask for one, and refuses a demanded MIC the blob does not acknowledge.
+- The authenticate message carries the flags both sides negotiated, not the
+  full set the client offered (`client & (server | target-type bits)`), as
+  MS-NLMP 3.1.5.2.1 requires. A peer can no longer read support for a feature
+  it never selected.
+- A `mechListMIC` demand over bare NTLM is an error at the challenge, not an
+  impossible conversation that fails a step later.
+- `can_sign` guards the signature paths. Flags are read from the wire, and an
+  ESS-less or key-exchange set now makes `accept` return false instead of
+  tripping the assertion inside `mac` — a malformed message must not be able to
+  panic a server.
+- `Server::accept` clears the session before checking and writes the key only
+  after every check passes, so a refused answer cannot be finished by
+  `finish_token`.
+- `char_at` no longer unwraps a code unit that a non-BMP character splits; a
+  header with an emoji is parsed instead of panicking.
+- `moonsso respond` defaults `--timestamp` to the challenge's
+  `MsvAvTimestamp`, and the CLI reports a missing positional argument instead
+  of trapping on an empty array.
+- `scripts/check_blob_fields.py` asserts the flag and the timestamp in CI.
+
+
 ## 0.4.0
 
 - `mechListMIC` is now computed and verified instead of only carried. RFC 4178

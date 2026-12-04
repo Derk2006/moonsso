@@ -115,3 +115,48 @@ test "response is the proof followed by the blob" {
     @ntlm.verify_response("User", "Domain", "wrong", server_challenge, response),
   )
 }
+
+///|
+test "MsvAvFlags is replaced, not duplicated, and never left at zero" {
+  let with_zero = @crypto.concat(
+    target_info, b"\x06\x00\x04\x00\x00\x00\x00\x00",
+  )
+  let updated = @ntlm.with_av_flags(with_zero, 0x2U)
+  assert_eq(@ntlm.av_flags_of(updated), 2U)
+  let mut pairs = 0
+  let mut at = 0
+  while at + 4 <= updated.length() {
+    let id = updated[at].to_int() | (updated[at + 1].to_int() << 8)
+    let len = updated[at + 2].to_int() | (updated[at + 3].to_int() << 8)
+    if id == 6 {
+      pairs = pairs + 1
+      assert_eq(len, 4)
+    }
+    at = at + 4 + len
+  }
+  assert_eq(pairs, 1)
+  // The old eight bytes were replaced, not appended to.
+  assert_eq(updated.length(), with_zero.length())
+}
+
+///|
+test "a response's blob says whether it carries a MIC" {
+  let plain = @ntlm.make_blob(0UL, client_challenge, target_info)
+  assert_false(
+    @ntlm.blob_claims_mic(
+      @ntlm.ntlmv2_response(
+        "User", "Domain", "Password", server_challenge, plain,
+      ),
+    ),
+  )
+  let flagged = @ntlm.make_blob(
+    0UL, client_challenge, @ntlm.with_av_flags(target_info, 2U),
+  )
+  assert_true(
+    @ntlm.blob_claims_mic(
+      @ntlm.ntlmv2_response(
+        "User", "Domain", "Password", server_challenge, flagged,
+      ),
+    ),
+  )
+}

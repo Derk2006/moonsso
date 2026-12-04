@@ -226,11 +226,27 @@ pub fn Client::answer(self : Client, www_authenticate : String) -> String raise 
   }
   let bare = @spnego.unwrap(challenge.token())
   let msg = @ntlm.parse_type2(bare)
-  let blob = @ntlm.make_blob(
-    self.timestamp,
-    self.client_challenge,
-    msg.av_pairs(),
-  )
+  // The authenticate message reports the features both sides selected, not
+  // everything the client offered. Keeping a bit the acceptor never offered
+  // would describe a session the server did not agree to. The target-type
+  // bits describe the server rather than the client, so they survive the
+  // intersection, and UNICODE stays because every string below is UTF-16.
+  let flags = (self.flags & (msg.flags() | 0x00070000U)) | 0x00000001U
+  let wants_mic = msg.requires_mic()
+  // MS-NLMP 3.1.5.2.1: when the challenge carries MsvAvTimestamp, that value
+  // is the blob's timestamp — not the local clock and not zero. A server that
+  // sent one compares it with the blob, so a different time fails even with
+  // the right password. The same paragraph asks the client to record the MIC
+  // in MsvAvFlags, which is how an acceptor knows a MIC is present at all.
+  let timestamp = match msg.timestamp() {
+    Some(value) => value
+    None => self.timestamp
+  }
+  let mut info = msg.av_pairs()
+  if wants_mic {
+    info = @ntlm.with_av_flags(info, msg.av_flags() | 0x2U)
+  }
+  let blob = @ntlm.make_blob(timestamp, self.client_challenge, info)
   let nt = @ntlm.ntlmv2_response(
     self.user,
     self.domain,
@@ -245,8 +261,8 @@ pub fn Client::answer(self : Client, www_authenticate : String) -> String raise 
     first16(nt),
   )
   self.last_session_key = key
-  self.last_flags = self.flags
-  let type3 = if msg.requires_mic() {
+  self.last_flags = flags
+  let type3 = if wants_mic {
     // The MIC covers the negotiate message, the challenge and the answer, with
     // the MIC field itself zero while it is computed.
     let zero_mic = b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
@@ -257,7 +273,7 @@ pub fn Client::answer(self : Client, www_authenticate : String) -> String raise 
       b"",
       nt,
       b"",
-      self.flags,
+      flags,
       zero_mic,
     )
     let mic = @ntlm.compute_mic(key, self.type1_token(), bare, unsigned)
@@ -268,7 +284,7 @@ pub fn Client::answer(self : Client, www_authenticate : String) -> String raise 
       b"",
       nt,
       b"",
-      self.flags,
+      flags,
       mic,
     )
   } else {
@@ -279,14 +295,19 @@ pub fn Client::answer(self : Client, www_authenticate : String) -> String raise 
       b"",
       nt,
       b"",
-      self.flags,
+      flags,
     )
   }
   if self.spnego && same_scheme(challenge.scheme(), "Negotiate") {
     if challenge_wants_mic(challenge.token()) {
+      if !@ntlm.can_sign(flags) {
+        raise Malformed(
+          "the acceptor asked for a mechListMIC, but extended session security was not negotiated",
+        )
+      }
       // Signing the mechanism list the client itself offered, with the
       // exported session key and the client-to-server signing key.
-      let mic = @ntlm.mech_list_mic(key, self.flags, @spnego.mech_list_der())
+      let mic = @ntlm.mech_list_mic(key, flags, @spnego.mech_list_der())
       self.last_mech_list_mic = mic
       authorization_header(
         "Negotiate",
@@ -323,7 +344,7 @@ pub fn Client::verify_acceptor_mic(
     None => raise Malformed("no usable NTLM or Negotiate challenge")
   }
   let targ = @spnego.parse_neg_targ(challenge.token())
-  if self.last_session_key.length() != 16 {
+  if self.last_session_key.length() != 16 || !@ntlm.can_sign(self.last_flags) {
     return false
   }
   match targ.mech_list_mic() {
@@ -439,6 +460,8 @@ pub fn Server::challenge_for(
   let request = parse_authorization(authorization)
   let token = request.token()
   self.last_type1 = @spnego.unwrap(token)
+  self.last_session_key = b""
+  self.last_flags = 0U
   self.last_mech_list = b""
   if self.mech_list_mic_required {
     // Verify against the bytes the client sent, not against our own encoding.
@@ -462,6 +485,14 @@ pub fn Server::challenge_for(
       @spnego.wrap_challenge(type2, state),
     )
   } else {
+    if self.mech_list_mic_required {
+      // A mechListMIC only exists inside SPNEGO. Sending a bare NTLM
+      // challenge would leave the client with no way to answer the demand,
+      // so the conversation would fail one step later for no visible reason.
+      raise Malformed(
+        "a mechListMIC requires SPNEGO, but the client sent a bare NTLM request",
+      )
+    }
     challenge_header_with_token("NTLM", type2)
   }
 }
@@ -475,6 +506,11 @@ pub fn Server::accept(self : Server, authorization : String) -> Bool raise {
   let token = request.token()
   let bare = @spnego.unwrap(token)
   let msg = @ntlm.parse_type3(bare)
+  // Nothing is finished until every check here has passed: `finish_token`
+  // keys off this value, and an answer that was refused must not leave a
+  // session behind for a caller that did not look at the result.
+  self.last_session_key = b""
+  self.last_flags = 0U
   let proof_ok = @ntlm.verify_response(
     self.user,
     self.domain,
@@ -491,9 +527,14 @@ pub fn Server::accept(self : Server, authorization : String) -> Bool raise {
     self.password,
     first16(msg.nt_response()),
   )
-  self.last_session_key = key
-  self.last_flags = msg.flags()
-  if self.mic_required {
+  // MS-NLMP 3.2.5.1.2: the message says whether it carries a MIC through
+  // MsvAvFlags bit 1, and a server has to check a MIC the client claims even
+  // if it did not ask for one. Trusting only the server's own configuration
+  // is the shape of CVE-2019-1040 — a signed answer could be downgraded to an
+  // unchecked one. A demanded MIC that the blob does not acknowledge is
+  // refused for the same reason.
+  let claims_mic = @ntlm.blob_claims_mic(msg.nt_response())
+  if claims_mic || self.mic_required {
     if !@ntlm.verify_mic(key, self.last_type1, self.last_type2, bare) {
       return false
     }
@@ -507,10 +548,18 @@ pub fn Server::accept(self : Server, authorization : String) -> Bool raise {
       Some(value) => value
       None => return false
     }
+    // The flags come from the client. Asserting inside `mac` on flags this
+    // library cannot sign would turn a malformed message into a panic, so an
+    // unusable set is a rejection, not an exception.
+    if !@ntlm.can_sign(msg.flags()) {
+      return false
+    }
     if !@ntlm.verify_mech_list_mic(key, msg.flags(), self.last_mech_list, mic) {
       return false
     }
   }
+  self.last_session_key = key
+  self.last_flags = msg.flags()
   true
 }
 
@@ -525,6 +574,9 @@ pub fn Server::finish_token(self : Server) -> String raise {
   }
   if self.last_session_key.length() != 16 || self.last_mech_list.length() == 0 {
     raise Malformed("finish_token: no accepted session to finish")
+  }
+  if !@ntlm.can_sign(self.last_flags) {
+    raise Malformed("finish_token: these flags do not allow a signature")
   }
   let mic = @ntlm.acceptor_mech_list_mic(
     self.last_session_key,

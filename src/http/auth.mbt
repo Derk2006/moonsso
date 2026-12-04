@@ -27,8 +27,16 @@ pub fn Challenge::token(self : Challenge) -> Bytes {
 }
 
 ///|
+/// One code unit as a `Char`. Headers are ASCII in practice, but a string
+/// from the network can hold a surrogate half — a four-byte UTF-8 character
+/// split across two code units — and `to_char` returns `None` for those.
+/// Unwrapping there would turn a malformed header into a panic, so the
+/// replacement character stands in and simply fails every comparison.
 fn char_at(text : String, at : Int) -> Char {
-  text[at].to_char().unwrap()
+  match text[at].to_char() {
+    Some(c) => c
+    None => '\u{FFFD}'
+  }
 }
 
 ///|

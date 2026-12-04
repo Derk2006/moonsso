@@ -1,4 +1,4 @@
-# 验收记录 — MoonSSO 0.4.0
+# 验收记录 — MoonSSO 0.4.1
 
 本文件把报名材料里的每一句可验证的话，对应到一条能复跑的命令和它的实际输出。
 日期：2026-12-04。
@@ -20,8 +20,8 @@ CI 用的工具链比本地新，这一点是有意的：0.1.0 时期本地看�
 
 | # | 声明 | 命令 | 结果 |
 |---|---|---|---|
-| 1 | 类型检查零警告 | `moon check --deny-warn` | 无输出，退出码 0 |
-| 2 | 单元测试全过 | `moon test` | `Total tests: 68, passed: 68, failed: 0` |
+| 1 | 类型检查零警告 | `moon check --deny-warn` | 只有 `Finished` 进度行，无任何 warning，退出码 0 |
+| 2 | 单元测试全过 | `moon test` | `Total tests: 77, passed: 77, failed: 0` |
 | 3 | wasm 后端可构建 | `moon build --target wasm` | 成功 |
 | 4 | wasm-gc 后端可构建 | `moon build --target wasm-gc` | 成功 |
 | 5 | js 后端可构建 | `moon build --target js` | 成功 |
@@ -30,17 +30,37 @@ CI 用的工具链比本地新，这一点是有意的：0.1.0 时期本地看�
 | 8 | SPNEGO 可被独立解析器读懂 | `openssl asn1parse` 解析 `moonsso spnego` 的输出 | 见下方结构 |
 | 9 | HTTP 会话走到 200 | `moonsso negotiate` | 2 条 `Authorization`、1 条 `WWW-Authenticate`、`200 OK` |
 | 10 | 会话里的 proof 可独立复算 | `python3 scripts/verify_ntlmv2.py <negotiate-output>` | `result         : ok` |
-| 11 | 发布物在空工程可用 | 新建工程 + `moon update` + `moon test` | `Total tests: 4, passed: 4, failed: 0` |
+| 11 | 发布物在空工程可用 | 新建工程 + `moon update` + `moon test` | 见「发布物在干净工程里」 |
 | 12 | 要求 MIC 的挑战能签名并校验 | `moonsso negotiate --mic` | 打印 16 字节 MIC，`200 OK` |
 | 13 | 本库的应答被独立实现接受 | `python3 scripts/interop_pyspnego.py` | `acceptor : accepted` |
 | 14 | 独立实现生成的 MIC 被本库校验 | `moon test`（`src/ntlm/interop_mic_test.mbt`） | 通过；篡改 type 1 即失败 |
 | 15 | 本库的签名应答被独立实现接受 | `moonsso answer`（pyspnego 发挑战） | `signed answer : accepted` |
 | 16 | 服务端首个 `NegTokenTarg` 带 `supportedMech` | `openssl asn1parse` 解析挑战 | `cont [1]` 内是 `1.3.6.1.4.1.311.2.2.10` |
-| 17 | 持续集成 | GitHub Actions（仓库 Actions 页最新一次运行） | 全部步骤 success |
+| 17 | 持续集成 | GitHub Actions（仓库 Actions 页最新一次运行） | 20 个步骤全部 success |
 | 18 | `mechListMIC` 的值与独立实现逐字节一致 | `moon test`（`src/ntlm/sign_test.mbt`） | 客户端/服务端两个方向的 16 字节值均与 pyspnego 相同 |
 | 19 | 服务端要求机制列表 MIC 时会话能走完 | `moonsso negotiate --mechlist-mic` | 4 次请求，`request-mic` → 应答 → `accept-completed` → `200 OK` |
 | 20 | 独立实现的 `mechListMIC` 被本库接受 | `moon test`（`src/http/interop_mechlist_test.mbt`） | pyspnego 客户端的应答通过 `Server::accept` |
 | 21 | 服务端回程 MIC 能被客户端校验 | `moonsso negotiate --mechlist-mic` | `acceptor MIC: verified` |
+| 22 | blob 的时间取挑战的 `MsvAvTimestamp` | `moon test` + `scripts/interop_pyspnego.py` | 向量 `0x01D31E2C1B2A3C00` 逐字节相同；互操作里 `134408630238872190` |
+| 23 | 带 MIC 的应答在 blob 里置 `MsvAvFlags` 的 `0x2` 位 | `python3 scripts/check_blob_fields.py <negotiate --mic 输出>` | `MsvAvFlags : 0x00000002`，`result : ok` |
+| 24 | 消息自称带 MIC 时服务端就校验 | `moon test`（`src/http/conversation_wbtest.mbt`） | 把 MIC 清零后 `accept` 返回 false |
+| 25 | 不能签名的标志位被拒绝而不是断言 | 同上 | 去掉 `0x00080000` 后 `accept` 返回 false，进程不 panic |
+
+## 0.4.1 复核修正
+
+第四轮审查对照 MS-NLMP 3.1.5.2.1（客户端收到挑战）与 3.2.5.1.2（服务端收到应答）
+逐字段走了一遍，改了七处；每一处都有测试或断言固定，没有只改注释的项。
+
+| 问题 | 修正 |
+|---|---|
+| blob 的 `Time` 固定写 `Client.timestamp`（默认 0，即 1601/1970），不读挑战里的 `MsvAvTimestamp` | `Client::answer` 改为「挑战有就取挑战的值」；`MsvAvTimestamp` 同时写进 blob 的 `Time` 与 AV 7，两处必须一致 |
+| 签名时不在 blob 里置 `MsvAvFlags` 的 `0x2`，对端无从知道消息自称带 MIC | `with_av_flags` 替换（而不是追加）AV 6 并置位；`blob_claims_mic` 供服务端读这个自称 |
+| 服务端只看 `mic_required`，不看消息自称 | `accept` 在 `claims_mic || mic_required` 时都校验 MIC；声称了却对不上即拒绝 |
+| `encode_type3` 用客户端提议的全集 `0x00888217` | 改用协商结果 `client & (server \| target-type)` 再加 UNICODE，实测 `0x00888211`；`last_flags` 与报文一致 |
+| `accept` 失败后 `last_session_key` 仍留着，`finish_token` 会给未通过的会话发 `accept-completed` | 进入检查前清零，七项检查全过才写入 |
+| 对端可控的 flags 能触发 `mac` 里的断言 → panic | 新增 `can_sign`；三处签名路径先判后拒，畸形报文只能得到 `false` 或 `Malformed` |
+| `char_at` 对非 BMP 字符 `unwrap`，HTTP 头里一个 emoji 就让进程 trap | `to_char()` 返回 `None` 时用 `U+FFFD` 兜底 |
+| CLI：缺位置参数 panic、错误打印两遍、`respond` 的标志位漏了 SIGN | `positional()` 报 `missing argument`；`fail` 只打印一次；标志位改 `0x00888217` |
 
 ## 0.4.0 补充：机制列表 MIC
 
@@ -91,25 +111,25 @@ CI 用的工具链比本地新，这一点是有意的：0.1.0 时期本地看�
 `1.3.6.1.4.1.311.2.2.10` 是 NTLMSSP 的机制 OID，出现在 `NegTokenInit` 的
 `mechTypes` 里；`[2] OCTET STRING` 里是完整的 type 1 报文。
 
-服务端发回的 `NegTokenTarg` 用 `openssl asn1parse` 解析则是：
+服务端发回的 `NegTokenTarg`（`negotiate --mic`）用 `openssl asn1parse` 解析则是：
 
 ```
-    0:d=0  hl=2 l= 121 cons: cont [ 1 ]
-    2:d=1  hl=2 l= 119 cons: SEQUENCE
-    4:d=2  hl=2 l=   3 cons: cont [ 0 ]
-    6:d=3  hl=2 l=   1 prim: ENUMERATED        :01
-    9:d=2  hl=2 l=  12 cons: cont [ 1 ]
-   11:d=3  hl=2 l=  10 prim: OBJECT            :1.3.6.1.4.1.311.2.2.10
-   23:d=2  hl=2 l=  98 cons: cont [ 2 ]
-   25:d=3  hl=2 l=  96 prim: OCTET STRING      [HEX DUMP]:4E544C4D53535000...
+    0:d=0  hl=3 l= 142 cons: cont [ 1 ]
+    3:d=1  hl=3 l= 139 cons: SEQUENCE
+    6:d=2  hl=2 l=   3 cons: cont [ 0 ]
+    8:d=3  hl=2 l=   1 prim: ENUMERATED        :01
+   11:d=2  hl=2 l=  12 cons: cont [ 1 ]
+   13:d=3  hl=2 l=  10 prim: OBJECT            :1.3.6.1.4.1.311.2.2.10
+   25:d=2  hl=2 l= 118 cons: cont [ 2 ]
+   27:d=3  hl=2 l= 116 prim: OCTET STRING      [HEX DUMP]:4E544C4D53535000...
 ```
 
 `ENUMERATED :01` 是 `accept-incomplete`；`cont [1]` 是 RFC 4178 要求 acceptor
 首个令牌携带的 `supportedMech`；`cont [2]` 里是 type 2。CI 对这三个字段都有
 断言。
 
-要求机制列表 MIC 时，第一个字段变成 `ENUMERATED :03`（`request-mic`），
-结束时服务端发的是：
+要求机制列表 MIC 时，第一个字段变成 `ENUMERATED :03`（`request-mic`），结束时
+服务端发的是：
 
 ```
     0:d=0  hl=2 l=  27 cons: cont [ 1 ]
@@ -117,12 +137,13 @@ CI 用的工具链比本地新，这一点是有意的：0.1.0 时期本地看�
     4:d=2  hl=2 l=   3 cons: cont [ 0 ]
     6:d=3  hl=2 l=   1 prim: ENUMERATED        :00
     9:d=2  hl=2 l=  18 cons: cont [ 3 ]
-   11:d=3  hl=2 l=  16 prim: OCTET STRING      [HEX DUMP]:01000000C619E27B088ACA0100000000
+   11:d=3  hl=2 l=  16 prim: OCTET STRING      [HEX DUMP]:010000001471DA1443CF8B0D00000000
 ```
 
 `ENUMERATED :00` 是 `accept-completed`；`cont [3]` 是服务端的 `mechListMIC`：
 版本 `0x00000001`、8 字节摘要、4 字节序号 0。这一条没有 `cont [2]`——协商
-已经结束，没有令牌要带了。
+已经结束，没有令牌要带了。客户端发的那一条则是同一个结构里同时有 `[2]`
+（type 3）与 `[3]`（`010000001E7B4DAB71B0E82A00000000`）。
 
 ### NTLMv2 响应与 blob 的独立复算
 
@@ -143,6 +164,12 @@ result         : ok
 EOL + Reserved4」。0.2.0 的 blob 少写了 EOL，脚本会直接报结构错误；这是
 0.2.1 修复该缺陷的原因。
 
+这一条会话里的 `timestamp : 0` 是正确结果而不是缺陷：`negotiate` 的合成挑战
+本身把 AV 7 写成了 0，客户端照抄挑战的值。非零的回抄由另外两处固定——
+`moon test` 里的向量 `0x01D31E2C1B2A3C00`（blob 第 8 至 15 字节为
+`00 3c 2a 1b 2c 1e d3 01`），以及下一节互操作输出里的
+`blob timestamp : 134408630238872190`。
+
 ### 与另一份实现的互操作
 
 `src/ntlm/interop_test.mbt` 里那条 type 3 由 `node-ntlm-client` 生成。
@@ -160,18 +187,21 @@ EOL + Reserved4」。0.2.0 的 blob 少写了 EOL，脚本会直接报结构错�
   规则。它也是 0.3.0 开发中先写错、后被这条夹具纠正的地方。
 - `scripts/interop_pyspnego.py` 的第一段：本库生成 type 1 与 type 3，由
   pyspnego 的纯 Python acceptor 校验。
-- `scripts/interop_pyspnego.py` 的第二段：pyspnego 发挑战（带
-  `MsvAvTimestamp`），`moonsso answer` 自动签名后交回 pyspnego，由它完成
-  会话。CI 每次提交都跑这两段。
+- `scripts/interop_pyspnego.py` 的第二段：pyspnego 发挑战（带非零
+  `MsvAvTimestamp`），`moonsso answer` 自动把该时间写进 blob 并签名，交回
+  pyspnego；脚本再用 `av_value` 从 blob 里读 AV 7 与挑战比对，读 AV 6 确认
+  自称位。CI 每次提交都跑这两段。
 
 ```
 type1 bytes      : 32
 type2 bytes      : 188
-server challenge : 75487dc437b8cffb        (每次运行随机)
+server challenge : 3955baf4d1bedb37        (每次运行随机)
 target name      : LAPTOP-8QLRM4PG
 av pairs         : 110 bytes
 type3 bytes      : 274
+blob timestamp   : 134408630238872190 (echoes the challenge)
 acceptor         : accepted
+blob MIC flag    : present
 signed answer    : accepted
 mechListMIC      : matches pyspnego
 acceptor MIC     : matches pyspnego
@@ -186,6 +216,28 @@ NTLM 报文，用 pyspnego 的 `ntowfv1` / `ntowfv2` / `signkey` / `sign` 从口
 任何一行代码。
 两者的 type 1 都来自 `moonsso type1`，与该客户端实际发送的字节一致。
 
+### 三个案例的报文尺寸
+
+| 案例 | 命令 | type 3（NTLM） | 负载起点 | 16 字节 MIC 位置 |
+|---|---|---|---|---|
+| 普通挑战 | `negotiate` | 168 | 64 | 无 |
+| 要求消息 MIC | `negotiate --mic` | 204 | 80 | `64..80` |
+| 要求机制列表 MIC | `negotiate --mechlist-mic` | 224 | 80 | `64..80` |
+
+三个案例的 `NegotiateFlags` 都是 `0x00888211`：`UNICODE`、`SIGN`、
+`ALWAYS_SIGN`、`NTLM`、`ESS`、`TARGET_INFO` 的并集，也就是双方协商出来的
+那个交集；`0x00888217` 是 0.4.0 材料里客户端单方面提议的集合，0.4.1 起不再
+原样回送。
+
+`scripts/check_blob_fields.py` 对第二个案例断言：
+
+```
+flags          : 0x00888211
+MsvAvFlags     : 0x00000002
+blob timestamp : 0000000000000000
+result         : ok
+```
+
 ### 发布物在干净工程里
 
 ```
@@ -194,25 +246,34 @@ Registry index updated successfully
 Symbols updated successfully
 
 $ grep moonsso moon.mod
-  "Derk2006/moonsso@0.4.0",
+  "Derk2006/moonsso@0.4.1",
 
 $ moon test
 Total tests: 4, passed: 4, failed: 0.
 
 $ moon check
-Finished. moon: ran 8 tasks, now up to date
+Finished. moon: ran 1 task, now up to date
 ```
 
-那个工程只通过注册表安装，测试里用了根包导入、HTTP 完整会话、
-`require_mech_list_mic` 的四步往返（含 `request-mic` 状态、客户端 MIC、
-服务端回程 MIC 与「缺字段即拒绝」），以及一条对固定 `mechListMIC` 向量的
-断言。0.4.0 在该工程里 `moon test` 4 个测试通过、`moon check` 无警告。
+那个工程只通过注册表安装，`src/moon.pkg` 里只有一条 `Derk2006/moonsso`，
+测试从模块根导入。四条测试分别是：完整会话、`require_mic` 与
+`require_mech_list_mic` 同时打开时的四步往返（断言报文标志位是 `0x00888211`、
+MIC 为 16 字节、`can_sign` 为真、客户端 `mechListMIC` 为 16 字节、服务端回程
+MIC 可校验）、固定 `mechListMIC` 向量的逐字节比对、以及抽掉 `[3]` 后必须被
+拒绝。0.4.1 在该工程里 4 个测试通过、`moon check` 无警告。
+
+这个工程还纠正了一处测试写法：只开 `require_mech_list_mic` 时挑战不要求
+NTLM 消息 MIC，`type3.mic()` 本来就是空的；要断言消息 MIC 必须同时
+`require_mic()`。库的行为是对的，是验收测试一开始把两件事混成了一件。
 
 ## 没有覆盖的范围
 
 - **没有真实域控。** 没有 Windows AD 环境，验证是规范向量 + 独立实现报文
   + 独立复算，不声称做过域内互通。
 - **服务端挑战由调用方给。** `Server::new` 接收 8 字节挑战，库内不取随机数。
+- **不校验时间偏差。** blob 会照抄挑战的 `MsvAvTimestamp`，但 `Server` 不
+  判断这个时间离现在多远。重放防护需要调用方保存已用过的挑战或时间窗口，
+  库内不做——这是有意的：时钟与缓存策略属于部署环境。
 - **HTTP 层不建连接。** 只处理头值，`negotiate` 打印的是报文序列，不是抓包。
 - **SIGN/SEAL、Kerberos 未实现。**
 - **只实现 NTLM 的 `mechListMIC`。** RFC 4178 把它交给 GSS 机制；本库只有
@@ -228,7 +289,8 @@ moon test
 moon build --target wasm && moon build --target wasm-gc && moon build --target js
 node _build/js/debug/build/cmd/moonsso/moonsso.js negotiate > /tmp/negotiate.txt
 python3 scripts/verify_ntlmv2.py /tmp/negotiate.txt
-node _build/js/debug/build/cmd/moonsso/moonsso.js negotiate --mic
+node _build/js/debug/build/cmd/moonsso/moonsso.js negotiate --mic > /tmp/mic.txt
+python3 scripts/check_blob_fields.py /tmp/mic.txt
 node _build/js/debug/build/cmd/moonsso/moonsso.js negotiate --mechlist-mic
 python3 -m pip install pyspnego==0.13.0 && python3 scripts/interop_pyspnego.py
 ```

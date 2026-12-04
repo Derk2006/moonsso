@@ -37,6 +37,19 @@ fn u32le(value : UInt) -> Bytes {
 }
 
 ///|
+/// Whether this library can produce a signature under these flags.
+///
+/// `mac` needs extended session security and refuses key exchange, because
+/// the checksum would have to be RC4-encrypted with a key derived from the
+/// encrypted random session key — a value this library does not negotiate.
+/// Callers that read flags off the wire use this to reject instead of
+/// tripping the assertion inside `mac`.
+pub fn can_sign(flags : UInt) -> Bool {
+  (flags & FLAG_EXTENDED_SESSIONSECURITY) != 0U &&
+  (flags & FLAG_KEY_EXCHANGE) == 0U
+}
+
+///|
 /// The signing key for one direction, MS-NLMP 3.4.5.3:
 /// `MD5(ExportedSessionKey || magic)`.
 ///

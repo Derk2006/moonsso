@@ -153,3 +153,34 @@ test "a security buffer pointing past the end is rejected" {
   }
   assert_true(rejected)
 }
+
+///|
+test "the challenge timestamp is read from MsvAvTimestamp" {
+  let stamp : UInt64 = 0x01D31E2C1B2A3C00UL
+  let info = @crypto.concat(
+    b"\x02\x00\x0c\x00D\x00o\x00m\x00a\x00i\x00n\x00",
+    b"\x07\x00\x08\x00\x00\x3c\x2a\x1b\x2c\x1e\xd3\x01\x00\x00\x00\x00",
+  )
+  let wire = @ntlm.encode_type2(
+    0x20888201U,
+    b"\x01\x02\x03\x04\x05\x06\x07\x08",
+    b"\x00\x00",
+    info,
+  )
+  let parsed = @ntlm.parse_type2(wire)
+  match parsed.timestamp() {
+    Some(value) => assert_eq(value, stamp)
+    None => abort("expected a timestamp")
+  }
+  // A challenge without the pair reports none.
+  let plain = @ntlm.encode_type2(
+    0x20888201U,
+    b"\x01\x02\x03\x04\x05\x06\x07\x08",
+    b"\x00\x00",
+    b"\x02\x00\x0c\x00D\x00o\x00m\x00a\x00i\x00n\x00\x00\x00\x00\x00",
+  )
+  match @ntlm.parse_type2(plain).timestamp() {
+    Some(_) => abort("unexpected timestamp")
+    None => ()
+  }
+}

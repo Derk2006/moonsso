@@ -267,3 +267,76 @@ test "the client rejects an acceptor MIC that does not verify" {
   )
   assert_false(client.verify_acceptor_mic(wrong))
 }
+
+///|
+/// The client's advertised set, without SIGN dropped by the server: the
+/// authenticate message has to report the intersection, not the full offer.
+test "the answer carries the negotiated flags, not the whole offer" {
+  let client = @http.Client::new("User", "Domain", "Password")
+  let server = @http.Server::new("User", "Domain", "Password", CHALLENGE)
+  let challenge = server.challenge_for(client.start())
+  let type2 = @ntlm.parse_type2(
+    @spnego.unwrap(@http.parse_authorization(challenge).token()),
+  )
+  let answer = @ntlm.parse_type3(
+    @spnego.unwrap(@http.parse_authorization(client.answer(challenge)).token()),
+  )
+  // 0x00888217 is what `Client` offers; the server's 0x20888211 wins.
+  assert_eq(answer.flags(), (type2.flags() & 0x00888217U) | 0x1U)
+  assert_eq(answer.flags(), 0x00888211U)
+}
+
+///|
+/// MS-NLMP 3.1.5.2.1: the blob's Time is the challenge's MsvAvTimestamp when
+/// the server sent one, and the blob says a MIC is present.
+test "the blob echoes the server's timestamp and records the MIC" {
+  let stamp : UInt64 = 0x01D31E2C1B2A3C00UL
+  let client = @http.Client::with_fixed_challenge(
+    "User", "Domain", "Password", b"\xbb\xbb\xbb\xbb\xbb\xbb\xbb\xbb", 0UL,
+  )
+  // MsvAvNbDomainName then MsvAvTimestamp, with no MsvAvFlags at all.
+  let info = @crypto.concat(
+    b"\x02\x00\x0c\x00D\x00o\x00m\x00a\x00i\x00n\x00",
+    b"\x07\x00\x08\x00\x00\x3c\x2a\x1b\x2c\x1e\xd3\x01\x00\x00\x00\x00",
+  )
+  let type2 = @ntlm.encode_type2(
+    0x20888201U,
+    CHALLENGE,
+    @utf16.encode("Domain", endianness=Little),
+    info,
+  )
+  let www = @http.challenge_header_with_token(
+    "Negotiate",
+    @spnego.wrap_challenge(type2, @spnego.AcceptIncomplete),
+  )
+  let parsed = @ntlm.parse_type3(
+    @spnego.unwrap(@http.parse_authorization(client.answer(www)).token()),
+  )
+  assert_eq(parsed.mic().length(), 16)
+  let nt = parsed.nt_response()
+  // 16-byte proof, then the blob: Time sits at 8..16 of the blob.
+  let mut echoed = 0UL
+  for i = 0; i < 8; i = i + 1 {
+    echoed = echoed | (nt[24 + i].to_int().to_uint64() << (i * 8))
+  }
+  assert_eq(echoed, stamp)
+  assert_true(@ntlm.blob_claims_mic(nt))
+}
+
+///|
+/// A header is attacker-controlled text. A four-byte UTF-8 character in it
+/// must not turn `char_at`'s code-unit lookup into a panic.
+test "a non-BMP character in a header is handled, not a panic" {
+  let challenges = @http.parse_challenges("Negotiate 😀")
+  assert_eq(challenges.length(), 1)
+  assert_eq(challenges[0].scheme(), "Negotiate")
+  // The token is not base64, so it decodes to nothing and is not chosen.
+  assert_eq(challenges[0].token().length(), 0)
+  let mut raised = false
+  try {
+    @http.parse_authorization("Negotiate 😀") |> ignore
+  } catch {
+    _ => raised = true
+  }
+  assert_true(raised)
+}

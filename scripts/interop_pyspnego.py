@@ -58,6 +58,24 @@ def strip_eol(info):
     return info
 
 
+def av_value(info, wanted, start=0):
+    """The value of one AV pair, or None. Walks by the pair lengths."""
+    at = start
+    while at + 4 <= len(info):
+        aid, alen = struct.unpack("<HH", info[at : at + 4])
+        if aid == 0:
+            return None
+        if aid == wanted and at + 4 + alen <= len(info):
+            return info[at + 4 : at + 4 + alen]
+        at += 4 + alen
+    return None
+
+
+def blob_of(type3):
+    nt_len, _alloc, nt_off = struct.unpack("<HHI", type3[20:28])
+    return type3[nt_off + 16 : nt_off + nt_len]
+
+
 def main():
     if not os.path.exists(JS):
         raise SystemExit("build the js target first: " + JS)
@@ -107,6 +125,21 @@ def main():
         type3 = base64.b64decode(line[0].split(":", 1)[1].strip())
         print("type3 bytes      :", len(type3))
 
+        # MS-NLMP 3.1.5.2.1: the blob's Time is the challenge's timestamp.
+        # A blob that says 1970 while the challenge says now is what a Windows
+        # server rejects even when the password is right.
+        server_time = av_value(info, 7)
+        blob = blob_of(type3)
+        blob_time = struct.unpack("<Q", blob[8:16])[0]
+        if server_time is not None:
+            expected_time = struct.unpack("<Q", server_time)[0]
+            if blob_time != expected_time:
+                raise SystemExit(
+                    "blob timestamp %d does not echo the challenge's %d"
+                    % (blob_time, expected_time)
+                )
+        print("blob timestamp   :", blob_time, "(echoes the challenge)")
+
         ctx.step(type3)
         print("acceptor         :", "accepted" if ctx.complete else "incomplete")
         if not ctx.complete:
@@ -137,7 +170,15 @@ def main():
         if "MIC" not in out2:
             raise SystemExit("the answer was not signed:\n" + out2)
         auth = line2[0].split(":", 1)[1].strip()
-        ctx2.step(base64.b64decode(auth.split(" ", 1)[1]))
+        signed = base64.b64decode(auth.split(" ", 1)[1])
+        signed_blob = blob_of(signed)
+        # The blob is a 28-byte header (resp type, timestamp, client
+        # challenge, reserved) followed by the AV pairs.
+        claimed = av_value(signed_blob, 6, 28)
+        if claimed is None or not (struct.unpack("<I", claimed)[0] & 0x2):
+            raise SystemExit("the blob does not claim the MIC it carries")
+        print("blob MIC flag    : present")
+        ctx2.step(signed)
         print("signed answer    :", "accepted" if ctx2.complete else "incomplete")
         if not ctx2.complete:
             raise SystemExit("pyspnego did not accept the signed answer")

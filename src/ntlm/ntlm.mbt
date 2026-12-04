@@ -56,6 +56,119 @@ fn take_prefix(data : Bytes, n : Int) -> Bytes {
 }
 
 ///|
+fn copy_range(data : Bytes, start : Int, length : Int) -> Bytes {
+  let out = FixedArray::make(length, b'\x00')
+  for i = 0; i < length; i = i + 1 {
+    out[i] = data[start + i]
+  }
+  FixedArray::unsafe_reinterpret_as_bytes(out)
+}
+
+///|
+/// One AV pair: 2-byte id, 2-byte length, value.
+fn av_pair_bytes(id : Int, value : Bytes) -> Bytes {
+  let head = FixedArray::make(4, b'\x00')
+  head[0] = (id & 0xFF).to_byte()
+  head[1] = ((id >> 8) & 0xFF).to_byte()
+  head[2] = (value.length() & 0xFF).to_byte()
+  head[3] = ((value.length() >> 8) & 0xFF).to_byte()
+  @crypto.concat(FixedArray::unsafe_reinterpret_as_bytes(head), value)
+}
+
+///|
+/// `MsvAvFlags` (AV id 6) from a target-info buffer, or 0 when absent.
+///
+/// The buffer may or may not end with the end-of-list pair; walking by the
+/// pairs' own lengths makes that difference irrelevant.
+pub fn av_flags_of(target_info : Bytes) -> UInt {
+  av_flags_at(target_info, 0)
+}
+
+///|
+fn av_flags_at(data : Bytes, start : Int) -> UInt {
+  let mut at = start
+  while at + 4 <= data.length() {
+    let id = data[at].to_int() | (data[at + 1].to_int() << 8)
+    let len = data[at + 2].to_int() | (data[at + 3].to_int() << 8)
+    if id == 0 {
+      break
+    }
+    if id == 6 && len == 4 && at + 8 <= data.length() {
+      return @crypto.read_u32le(data, at + 4)
+    }
+    at = at + 4 + len
+  }
+  0U
+}
+
+///|
+/// `MsvAvTimestamp` (AV id 7) from a target-info buffer, or `None`.
+pub fn av_timestamp_of(target_info : Bytes) -> UInt64? {
+  let mut at = 0
+  while at + 4 <= target_info.length() {
+    let id = target_info[at].to_int() | (target_info[at + 1].to_int() << 8)
+    let len = target_info[at + 2].to_int() | (target_info[at + 3].to_int() << 8)
+    if id == 0 {
+      break
+    }
+    if id == 7 && len == 8 && at + 12 <= target_info.length() {
+      return Some(@crypto.read_u64le(target_info, at + 4))
+    }
+    at = at + 4 + len
+  }
+  None
+}
+
+///|
+/// Set `MsvAvFlags` in a target-info buffer, replacing an existing pair and
+/// dropping the end-of-list pair.
+///
+/// MS-NLMP 3.1.5.2.1 asks the client to set bit 0x2 of this pair when it is
+/// going to send a MIC; the flag lives in the blob's AV pairs so that the
+/// server can tell a signed answer from an unsigned one. Returning the pairs
+/// without the terminator is what `make_blob` wants, and adding the pair here
+/// means the NT proof covers it.
+pub fn with_av_flags(target_info : Bytes, flags : UInt) -> Bytes {
+  let end = av_pairs_len(target_info)
+  let pairs = if end == target_info.length() {
+    target_info
+  } else {
+    take_prefix(target_info, end)
+  }
+  let mut kept : Bytes = b""
+  let mut at = 0
+  while at + 4 <= pairs.length() {
+    let id = pairs[at].to_int() | (pairs[at + 1].to_int() << 8)
+    let len = pairs[at + 2].to_int() | (pairs[at + 3].to_int() << 8)
+    let next = at + 4 + len
+    if next > pairs.length() {
+      break
+    }
+    if id != 6 {
+      kept = @crypto.concat(kept, copy_range(pairs, at, next - at))
+    }
+    at = next
+  }
+  @crypto.concat(kept, av_pair_bytes(6, u32le(flags)))
+}
+
+///|
+/// Whether the blob inside an NTLMv2 response says a MIC is present.
+///
+/// MS-NLMP 3.2.5.1.2: an AUTHENTICATE_MESSAGE indicates the presence of a MIC
+/// when its target info has `MsvAvFlags` with bit 0x2 set. A server that only
+/// looks at its own configuration never checks a MIC it did not ask for, which
+/// is the shape of CVE-2019-1040; the flag is the message's own claim and has
+/// to be honoured.
+pub fn blob_claims_mic(nt_response : Bytes) -> Bool {
+  // 16-byte proof, then a 28-byte blob header before the AV pairs.
+  if nt_response.length() < 48 {
+    return false
+  }
+  (av_flags_at(nt_response, 44) & 0x2U) != 0U
+}
+
+///|
 /// The client blob from MS-NLMP 3.3.2: a 28-byte header, the server's target
 /// info, an end-of-list pair, and four reserved bytes.
 ///

@@ -182,40 +182,27 @@ pub fn Type2::av_pairs(self : Type2) -> Bytes {
 /// message; a server that sets it and then reads the field is the only way
 /// this code path is exercised in practice.
 pub fn Type2::av_flags(self : Type2) -> UInt {
-  let info = self.target_info
-  let mut at = 0
-  let mut flags = 0U
-  while at + 4 <= info.length() {
-    let id = info[at].to_int() | (info[at + 1].to_int() << 8)
-    let len = info[at + 2].to_int() | (info[at + 3].to_int() << 8)
-    if id == 0 {
-      break
-    }
-    if id == 6 && len == 4 && at + 8 <= info.length() {
-      flags = @crypto.read_u32le(info, at + 4)
-    }
-    at = at + 4 + len
-  }
-  flags
+  av_flags_of(self.target_info)
+}
+
+///|
+/// `MsvAvTimestamp` (AV id 7) from the challenge, or `None` when absent.
+///
+/// MS-NLMP 3.1.5.2.1: if this pair is present, the client must use its value
+/// as the timestamp of the NTLMv2 blob rather than the current time. A server
+/// that sends a timestamp checks the blob against it, so an answer built with
+/// a different time is rejected even when the password is right.
+pub fn Type2::timestamp(self : Type2) -> UInt64? {
+  av_timestamp_of(self.target_info)
 }
 
 ///|
 /// Whether the challenge carries `MsvAvTimestamp` (AV id 7).
 pub fn Type2::has_timestamp(self : Type2) -> Bool {
-  let info = self.target_info
-  let mut at = 0
-  while at + 4 <= info.length() {
-    let id = info[at].to_int() | (info[at + 1].to_int() << 8)
-    let len = info[at + 2].to_int() | (info[at + 3].to_int() << 8)
-    if id == 0 {
-      break
-    }
-    if id == 7 && len == 8 && at + 12 <= info.length() {
-      return true
-    }
-    at = at + 4 + len
+  match self.timestamp() {
+    Some(_) => true
+    None => false
   }
-  false
 }
 
 ///|
@@ -372,9 +359,21 @@ pub fn parse_type3(data : Bytes) -> Type3 raise MessageError {
     } else {
       slice(data, nt_off, nt_len)
     },
-    domain: decode_utf16(slice(data, dom_off, dom_len)),
-    user: decode_utf16(slice(data, user_off, user_len)),
-    workstation: decode_utf16(slice(data, ws_off, ws_len)),
+    domain: if dom_len == 0 {
+      ""
+    } else {
+      decode_utf16(slice(data, dom_off, dom_len))
+    },
+    user: if user_len == 0 {
+      ""
+    } else {
+      decode_utf16(slice(data, user_off, user_len))
+    },
+    workstation: if ws_len == 0 {
+      ""
+    } else {
+      decode_utf16(slice(data, ws_off, ws_len))
+    },
     mic,
   }
 }
