@@ -62,6 +62,11 @@ challenge, and until now there was nothing in the ecosystem that could.
   list, but it has no clock, so it does not reject a blob whose timestamp is
   outside a maximum skew. A deployment that keeps accounts must add that check
   next to the credential store.
+- **Channel binding and target SPN.** The client passes through the AV pairs a
+  challenge carries, but it does not add `MsvAvChannelBindings` from a TLS
+  channel, and `Server` does not validate that pair or the service principal
+  name it is expected to protect. A deployment that relies on Extended
+  Protection must supply and check those values around this library.
 
 ## Install
 

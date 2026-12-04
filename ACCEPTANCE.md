@@ -294,6 +294,9 @@ MIC 可校验）、固定 `mechListMIC` 向量的逐字节比对、抽掉 `[3]` 
 - **不校验时间偏差。** blob 会照抄挑战的 `MsvAvTimestamp`，但 `Server` 不
   判断这个时间离现在多远。重放防护需要调用方保存已用过的挑战或时间窗口，
   库内不做——这是有意的：时钟与缓存策略属于部署环境。
+- **不做通道绑定，也不校验目标 SPN。** 客户端会透传挑战里的 AV 对，但不会
+  根据 TLS 通道生成 `MsvAvChannelBindings`；`Server` 也不校验该 AV 对或
+  服务主体名。需要 Extended Protection 的部署要在库外补上这两项。
 - **HTTP 层不建连接。** 只处理头值，`negotiate` 打印的是报文序列，不是抓包。
 - **SIGN/SEAL、Kerberos 未实现。**
 - **只实现 NTLM 的 `mechListMIC`。** RFC 4178 把它交给 GSS 机制；本库只有
