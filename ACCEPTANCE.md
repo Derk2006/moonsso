@@ -1,4 +1,4 @@
-# 验收记录 — MoonSSO 0.4.1
+# 验收记录 — MoonSSO 0.4.2
 
 本文件把报名材料里的每一句可验证的话，对应到一条能复跑的命令和它的实际输出。
 日期：2026-12-04。
@@ -21,7 +21,7 @@ CI 用的工具链比本地新，这一点是有意的：0.1.0 时期本地看�
 | # | 声明 | 命令 | 结果 |
 |---|---|---|---|
 | 1 | 类型检查零警告 | `moon check --deny-warn` | 只有 `Finished` 进度行，无任何 warning，退出码 0 |
-| 2 | 单元测试全过 | `moon test` | `Total tests: 77, passed: 77, failed: 0` |
+| 2 | 单元测试全过 | `moon test` | `Total tests: 79, passed: 79, failed: 0` |
 | 3 | wasm 后端可构建 | `moon build --target wasm` | 成功 |
 | 4 | wasm-gc 后端可构建 | `moon build --target wasm-gc` | 成功 |
 | 5 | js 后端可构建 | `moon build --target js` | 成功 |
@@ -36,7 +36,7 @@ CI 用的工具链比本地新，这一点是有意的：0.1.0 时期本地看�
 | 14 | 独立实现生成的 MIC 被本库校验 | `moon test`（`src/ntlm/interop_mic_test.mbt`） | 通过；篡改 type 1 即失败 |
 | 15 | 本库的签名应答被独立实现接受 | `moonsso answer`（pyspnego 发挑战） | `signed answer : accepted` |
 | 16 | 服务端首个 `NegTokenTarg` 带 `supportedMech` | `openssl asn1parse` 解析挑战 | `cont [1]` 内是 `1.3.6.1.4.1.311.2.2.10` |
-| 17 | 持续集成 | GitHub Actions（仓库 Actions 页最新一次运行） | 20 个步骤全部 success |
+| 17 | 持续集成 | GitHub Actions（仓库 Actions 页最新一次运行） | 21 个步骤全部 success |
 | 18 | `mechListMIC` 的值与独立实现逐字节一致 | `moon test`（`src/ntlm/sign_test.mbt`） | 客户端/服务端两个方向的 16 字节值均与 pyspnego 相同 |
 | 19 | 服务端要求机制列表 MIC 时会话能走完 | `moonsso negotiate --mechlist-mic` | 4 次请求，`request-mic` → 应答 → `accept-completed` → `200 OK` |
 | 20 | 独立实现的 `mechListMIC` 被本库接受 | `moon test`（`src/http/interop_mechlist_test.mbt`） | pyspnego 客户端的应答通过 `Server::accept` |
@@ -45,6 +45,24 @@ CI 用的工具链比本地新，这一点是有意的：0.1.0 时期本地看�
 | 23 | 带 MIC 的应答在 blob 里置 `MsvAvFlags` 的 `0x2` 位 | `python3 scripts/check_blob_fields.py <negotiate --mic 输出>` | `MsvAvFlags : 0x00000002`，`result : ok` |
 | 24 | 消息自称带 MIC 时服务端就校验 | `moon test`（`src/http/conversation_wbtest.mbt`） | 把 MIC 清零后 `accept` 返回 false |
 | 25 | 不能签名的标志位被拒绝而不是断言 | 同上 | 去掉 `0x00080000` 后 `accept` 返回 false，进程不 panic |
+| 26 | CLI 遇非 BMP 字符报错而不 trap | CI 步骤「Malformed CLI input is reported, not a panic」 | 打印 `moonsso: invalid hex digit`，无 `PanicError` |
+| 27 | `--timestamp` 与挑战的 AV 7 不一致时拒绝 | 同上 | 打印 `disagrees with the challenge's MsvAvTimestamp` |
+| 28 | 不可签名的 flags 在签名校验里返回 false | `moon test`（`src/ntlm/sign_test.mbt`） | `verify_mac` 与两个 `mechListMIC` 校验均为 false |
+| 29 | `negState = rejected` 之后不再应答 | `moon test`（`src/http/http_test.mbt`） | `Client::answer` 抛出 `Malformed` |
+
+## 0.4.2 复核修正
+
+第五轮审查把 CLI 的输入路径和三个公开的「校验」谓词单独走了一遍。四条都是
+「输入不该让进程崩溃或静默变形」这一类，另有 README 的报文样例过期：
+
+| 问题 | 修正 |
+|---|---|
+| `parse_hex` 对非 BMP 字符 `unwrap`，`respond --challenge "😀"` 直接 panic | 用 `U+FFFD` 兜底，转成 `invalid hex digit at N`；这是 0.4.1 修 `char_at` 时漏掉的第二处 |
+| `parse_u64` 对非数字静默跳过，`--timestamp abc` 变成 0；超出 64 位会回绕 | 严格十进制并在溢出前报错 |
+| `respond` 同时接受 `--timestamp` 与含 AV 7 的 `--target-info`，两者不一致时照样出报文 | 不一致即拒绝：MS-NLMP 3.1.5.2.1 要求 blob 的 `Time` 与 AV 7 相同 |
+| `verify_mac` 对对端可控的 flags 直接断言，公开的 `verify_mech_list_mic` 也会先调 `signing_key` 而 abort | 三个校验函数先判 `can_sign`，不可签名即返回 false；生成侧仍保持 abort |
+| 客户端收到 `negState = rejected` 仍继续应答 | RFC 4178 4.2.2 规定此后不得再发令牌；`Client::answer` 抛 `Malformed` |
+| README 的 `negotiate` 样例仍是 0.4.0 的 `0x00888207` 字节 | 用当前输出重新生成三个令牌，并同步 `verify` 示例 |
 
 ## 0.4.1 复核修正
 
@@ -247,24 +265,25 @@ Registry index updated successfully
 Symbols updated successfully
 
 $ grep moonsso moon.mod
-  "Derk2006/moonsso@0.4.1",
+  "Derk2006/moonsso@0.4.2",
 
 $ moon test
-Total tests: 4, passed: 4, failed: 0.
+Total tests: 5, passed: 5, failed: 0.
 
 $ moon check
-Finished. moon: ran 1 task, now up to date
+Finished. moon: ran 8 tasks, now up to date
 ```
 
 那个工程只通过注册表安装，`src/moon.pkg` 里只有一条 `Derk2006/moonsso`，
-测试从模块根导入。四条测试分别是：完整会话、`require_mic` 与
+测试从模块根导入。五条测试分别是：完整会话、`require_mic` 与
 `require_mech_list_mic` 同时打开时的四步往返（断言报文标志位是 `0x00888211`、
 MIC 为 16 字节、`can_sign` 为真、客户端 `mechListMIC` 为 16 字节、服务端回程
-MIC 可校验）、固定 `mechListMIC` 向量的逐字节比对、以及抽掉 `[3]` 后必须被
-拒绝。0.4.1 在该工程里 4 个测试通过、`moon check` 无警告。
+MIC 可校验）、固定 `mechListMIC` 向量的逐字节比对、抽掉 `[3]` 后必须被拒绝、
+以及不可签名的 flags 在 `verify_mac` 里返回 false。0.4.2 在该工程里 5 个测试
+通过、`moon check` 无警告。
 
-这个工程还纠正了一处测试写法：只开 `require_mech_list_mic` 时挑战不要求
-NTLM 消息 MIC，`type3.mic()` 本来就是空的；要断言消息 MIC 必须同时
+这个工程在 0.4.1 时还纠正了一处测试写法：只开 `require_mech_list_mic` 时挑战
+不要求 NTLM 消息 MIC，`type3.mic()` 本来就是空的；要断言消息 MIC 必须同时
 `require_mic()`。库的行为是对的，是验收测试一开始把两件事混成了一件。
 
 ## 没有覆盖的范围

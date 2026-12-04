@@ -121,13 +121,13 @@ GET / HTTP/1.1
 WWW-Authenticate: Negotiate
 
 GET / HTTP/1.1
-Authorization: Negotiate YEAGBisGAQUFAqA2MDSgDjAMBgorBgEEAYI3AgIKoiIEIE5UTE1TU1AAAQAAAAeCiAAAAAAAIAAAAAAAAAAgAAAA
+Authorization: Negotiate YEAGBisGAQUFAqA2MDSgDjAMBgorBgEEAYI3AgIKoiIEIE5UTE1TU1AAAQAAABeCiAAAAAAAIAAAAAAAAAAgAAAA
 
 401 Unauthorized
-WWW-Authenticate: Negotiate oXkwd6ADCgEBoQwGCisGAQQBgjcCAgqiYgRgTlRMTVNTUAACAAAADAAMADAAAAABgoggASNFZ4mrze8AAAAAAAAAACQAJAA8AAAARABvAG0AYQBpAG4AAgAMAEQAbwBtAGEAaQBuAAEADABTAEUAUgBWAEUAUgAAAAAA
+WWW-Authenticate: Negotiate oXkwd6ADCgEBoQwGCisGAQQBgjcCAgqiYgRgTlRMTVNTUAACAAAADAAMADAAAAARgoggASNFZ4mrze8AAAAAAAAAACQAJAA8AAAARABvAG0AYQBpAG4AAgAMAEQAbwBtAGEAaQBuAAEADABTAEUAUgBWAEUAUgAAAAAA
 
 GET / HTTP/1.1
-Authorization: Negotiate oYGxMIGuooGrBIGoTlRMTVNTUAADAAAAAAAAAFQAAABUAFQAVAAAAAwADABAAAAACAAIAEwAAAAAAAAAVAAAAAAAAACoAAAAB4KIAEQAbwBtAGEAaQBuAFUAcwBlAHIAOmnZuiG/HYEGKhytdhkLtgEBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAwARABvAG0AYQBpAG4AAQAMAFMARQBSAFYARQBSAAAAAAAAAAAA
+Authorization: Negotiate oYGxMIGuooGrBIGoTlRMTVNTUAADAAAAAAAAAFQAAABUAFQAVAAAAAwADABAAAAACAAIAEwAAAAAAAAAVAAAAAAAAACoAAAAEYKIAEQAbwBtAGEAaQBuAFUAcwBlAHIAOmnZuiG/HYEGKhytdhkLtgEBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAwARABvAG0AYQBpAG4AAQAMAFMARQBSAFYARQBSAAAAAAAAAAAA
 
 200 OK
 ```
@@ -230,7 +230,7 @@ Check one that arrived from a client, straight from the header:
 ```sh
 moonsso verify --user User --domain Domain --password Password \
     --challenge 0123456789abcdef \
-    --authorization "Negotiate oYGxMIGuooGrBIGoTlRMTVNTUAADAAAAAAAAAFQAAABUAFQAVAAAAAwADABAAAAACAAIAEwAAAAAAAAAVAAAAAAAAACoAAAAB4KIAEQAbwBtAGEAaQBuAFUAcwBlAHIAOmnZuiG/HYEGKhytdhkLtgEBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAwARABvAG0AYQBpAG4AAQAMAFMARQBSAFYARQBSAAAAAAAAAAAA"
+    --authorization "Negotiate oYGxMIGuooGrBIGoTlRMTVNTUAADAAAAAAAAAFQAAABUAFQAVAAAAAwADABAAAAACAAIAEwAAAAAAAAAVAAAAAAAAACoAAAAEYKIAEQAbwBtAGEAaQBuAFUAcwBlAHIAOmnZuiG/HYEGKhytdhkLtgEBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAwARABvAG0AYQBpAG4AAQAMAFMARQBSAFYARQBSAAAAAAAAAAAA"
 ```
 
 Answer a challenge that came from a real server, without writing a program:
@@ -315,15 +315,19 @@ moon test
 
 ## Status
 
-0.4.1, December 2026. The client response, the server check, the MIC, the
+0.4.2, December 2026. The client response, the server check, the MIC, the
 `mechListMIC` in both directions and the HTTP conversation work in SPNEGO and
-bare NTLM; Kerberos is the next milestone. 0.4.1 is a correctness pass over
-0.4.0: the client uses the challenge's `MsvAvTimestamp` and records the MIC in
-`MsvAvFlags`, the authenticate message carries the negotiated flags rather
-than the whole offer, the acceptor verifies a MIC the message claims, and
-flags that cannot be signed are a rejection instead of an assertion. 0.4.0
-added the mechanism-level signature function (MS-NLMP 3.4.5), `request-mic`
-handling and the four-request HTTP round it implies.
+bare NTLM; Kerberos is the next milestone. 0.4.2 hardens the edges: the CLI
+reports malformed hex and timestamps instead of trapping or wrapping, it
+refuses a `--timestamp` that disagrees with the challenge's AV pair, the
+signature predicates return false for flags that cannot be signed instead of
+asserting, and a `rejected` negotiation is not answered. 0.4.1 was the
+correctness pass over 0.4.0: the client uses the challenge's
+`MsvAvTimestamp` and records the MIC in `MsvAvFlags`, the authenticate message
+carries the negotiated flags rather than the whole offer, and the acceptor
+verifies a MIC the message claims. 0.4.0 added the mechanism-level signature
+function (MS-NLMP 3.4.5), `request-mic` handling and the four-request HTTP
+round it implies.
 
 ## License
 

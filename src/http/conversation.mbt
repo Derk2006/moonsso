@@ -210,6 +210,18 @@ fn challenge_wants_mic(token : Bytes) -> Bool {
 }
 
 ///|
+/// Whether the acceptor ended the negotiation with `negState = rejected`
+/// (RFC 4178 section 4.2.2). An initiator that keeps sending tokens after a
+/// rejection is talking to a peer that already said no.
+fn challenge_rejected(token : Bytes) -> Bool {
+  let targ = @spnego.parse_neg_targ(token) catch { _ => return false }
+  match targ.state() {
+    Some(state) => state.to_int() == 2
+    None => false
+  }
+}
+
+///|
 /// The second `Authorization` value, built from the server's
 /// `WWW-Authenticate` header. The answer uses the scheme the server offered,
 /// so a server that skips SPNEGO still gets a bare NTLM message back.
@@ -223,6 +235,11 @@ pub fn Client::answer(self : Client, www_authenticate : String) -> String raise 
   let challenge = match preferred(challenges) {
     Some(c) => c
     None => raise Malformed("no usable NTLM or Negotiate challenge")
+  }
+  if self.spnego &&
+    same_scheme(challenge.scheme(), "Negotiate") &&
+    challenge_rejected(challenge.token()) {
+    raise Malformed("the acceptor rejected the negotiation")
   }
   let bare = @spnego.unwrap(challenge.token())
   let msg = @ntlm.parse_type2(bare)

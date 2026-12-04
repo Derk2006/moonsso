@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.4.2
+
+- `moonsso respond` no longer traps on a non-BMP character in `--challenge` or
+  `--timestamp`. A surrogate half has no `Char`, and unwrapping it turned a
+  mistyped argument into a stack trace; it is now an `invalid hex digit` or
+  `invalid decimal digit` message. This is the same defect `char_at` had in
+  0.4.1, in the two places the CLI decodes text on its own.
+- `--timestamp` is parsed strictly: `abc` used to become zero without a word,
+  and a value above `UINT64_MAX` wrapped. Both are errors now, so a mistyped
+  FILETIME cannot silently produce a blob stamped 1601.
+- `respond` refuses a `--timestamp` that disagrees with the challenge's
+  `MsvAvTimestamp` pair. MS-NLMP 3.1.5.2.1 requires the blob's `Time` and AV 7
+  to be the same value; the CLI used to emit two disagreeing numbers, which a
+  server rejects as a replay with no hint about which argument was wrong.
+- `verify_mac`, `verify_mech_list_mic` and `verify_acceptor_mech_list_mic`
+  return false for flags that cannot be signed. They check bytes from the wire,
+  and a set without extended session security used to abort inside `mac` rather
+  than report a mismatch. `Server::accept` already guarded its call; the public
+  predicates now do too.
+- `Client::answer` refuses to answer a `NegTokenTarg` whose `negState` is
+  `rejected`. RFC 4178 4.2.2 forbids another token after a rejection; the state
+  was parsed but not acted on.
+- The README's `negotiate` transcript is regenerated. It still showed the
+  pre-0.4.1 `0x00888207` flags, so the bytes on the page were not the bytes the
+  command prints.
+- CI checks the three CLI error paths and that no panic marker appears.
+
 ## 0.4.1
 
 - The client uses the challenge's `MsvAvTimestamp` as the NTLMv2 blob's Time.

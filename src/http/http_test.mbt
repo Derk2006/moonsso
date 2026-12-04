@@ -340,3 +340,26 @@ test "a non-BMP character in a header is handled, not a panic" {
   }
   assert_true(raised)
 }
+
+///|
+/// RFC 4178 section 4.2.2: after `rejected`, the initiator must not send
+/// another token. Answering anyway would keep a conversation alive that the
+/// acceptor already ended.
+test "a rejected negotiation is not answered" {
+  let type2 = @ntlm.encode_type2(
+    0x20888201U,
+    b"\x01\x23\x45\x67\x89\xab\xcd\xef",
+    b"",
+    b"",
+  )
+  let challenge = @spnego.wrap_challenge(type2, @spnego.Rejected)
+  let header = "Negotiate " + @ntlm.token_to_header(challenge)
+  let client = @http.Client::new("User", "Domain", "Password")
+  let mut raised = false
+  try {
+    client.answer(header) |> ignore
+  } catch {
+    _ => raised = true
+  }
+  assert_true(raised)
+}

@@ -69,6 +69,20 @@ jobs:
             --challenge 0123456789abcdef --type3 "$T3" | tee /tmp/fail.txt
           grep -q "result   : fail" /tmp/fail.txt
 
+      - name: Malformed CLI input is reported, not a panic
+        run: |
+          JS=_build/js/debug/build/cmd/moonsso/moonsso.js
+          node "$JS" respond --challenge $'\xf0\x9f\x98\x80' > /tmp/bad1.txt 2>&1
+          grep -q "^moonsso: invalid hex digit" /tmp/bad1.txt
+          node "$JS" respond --challenge 0011223344556677 --timestamp abc \
+            > /tmp/bad2.txt 2>&1
+          grep -q "^moonsso: invalid decimal digit" /tmp/bad2.txt
+          node "$JS" respond --challenge 0011223344556677 \
+            --target-info 070008000000000000000000 --timestamp 1 \
+            > /tmp/bad3.txt 2>&1
+          grep -q "disagrees with the challenge" /tmp/bad3.txt
+          ! grep -q "PanicError" /tmp/bad1.txt /tmp/bad2.txt /tmp/bad3.txt
+
       - name: SPNEGO token parses with an independent DER parser
         run: |
           HEX=$(node _build/js/debug/build/cmd/moonsso/moonsso.js spnego \

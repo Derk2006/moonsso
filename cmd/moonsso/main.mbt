@@ -79,10 +79,22 @@ fn hex_digit(c : Char) -> Int? {  let v = c.to_int()
 }
 
 ///|
+/// One UTF-16 code unit as a `Char`. A code unit that is half of a surrogate
+/// pair has no `Char`, and unwrapping it turns a mistyped argument into a
+/// stack trace. The replacement character fails the digit checks below, so
+/// the caller gets a normal error message.
+fn unit_or_replacement(text : String, at : Int) -> Char {
+  match text[at].to_char() {
+    Some(c) => c
+    None => '\u{FFFD}'
+  }
+}
+
+///|
 fn parse_hex(text : String) -> Bytes raise {
   let clean = StringBuilder()
   for i = 0; i < text.length(); i = i + 1 {
-    let c = text[i].to_char().unwrap()
+    let c = unit_or_replacement(text, i)
     if c != ' ' && c != ':' && c != '-' {
       clean.write_char(c)
     }
@@ -93,11 +105,11 @@ fn parse_hex(text : String) -> Bytes raise {
   }
   let out = FixedArray::make(s.length() / 2, b'\x00')
   for i = 0; i < out.length(); i = i + 1 {
-    let hi = match hex_digit(s[i * 2].to_char().unwrap()) {
+    let hi = match hex_digit(unit_or_replacement(s, i * 2)) {
       Some(value) => value
       None => raise Failure("invalid hex digit at " + (i * 2).to_string())
     }
-    let lo = match hex_digit(s[i * 2 + 1].to_char().unwrap()) {
+    let lo = match hex_digit(unit_or_replacement(s, i * 2 + 1)) {
       Some(value) => value
       None => raise Failure("invalid hex digit at " + (i * 2 + 1).to_string())
     }
@@ -107,13 +119,26 @@ fn parse_hex(text : String) -> Bytes raise {
 }
 
 ///|
-fn parse_u64(text : String) -> UInt64 {
+/// A decimal 64-bit value. `abc` used to become zero without a word, which
+/// silently turned a mistyped timestamp into the lowest FILETIME value; a
+/// timestamp that does not fit is also an error rather than a wrap.
+fn parse_u64(text : String) -> UInt64 raise {
+  if text.length() == 0 {
+    fail("expected a decimal timestamp")
+  }
   let mut value = 0UL
   for i = 0; i < text.length(); i = i + 1 {
-    let c = text[i].to_char().unwrap()
-    if c >= '0' && c <= '9' {
-      value = value * 10UL + (c.to_int() - 48).to_uint64()
+    let c = unit_or_replacement(text, i)
+    if c < '0' || c > '9' {
+      fail("invalid decimal digit at " + i.to_string())
     }
+    let digit = (c.to_int() - 48).to_uint64()
+    // 1844674407370955161 is floor(UINT64_MAX / 10).
+    if value > 1844674407370955161UL ||
+      (value == 1844674407370955161UL && digit > 5UL) {
+      fail("timestamp does not fit in 64 bits")
+    }
+    value = value * 10UL + digit
   }
   value
 }
@@ -215,12 +240,23 @@ fn cmd_respond(args : Array[String]) -> Unit raise {
   if client_challenge.length() != 8 {
     fail("--client-challenge must be 8 bytes")
   }
-  // MS-NLMP 3.1.5.2.1: a blob built for a challenge that carried a timestamp
-  // must use that timestamp. A caller who extracted the AV pairs but not the
-  // separate number would otherwise send a blob whose two time fields
-  // disagree, which a Windows server rejects as a replay.
-  if !timestamp_given {
-    timestamp = match @ntlm.av_timestamp_of(target_info) {
+  // MS-NLMP 3.1.5.2.1: the blob's Time and an MsvAvTimestamp pair in the same
+  // blob are the same value. A caller who extracted the AV pairs and also
+  // passed --timestamp could otherwise hand a server two disagreeing numbers,
+  // which is rejected as a replay with no hint about which argument was wrong.
+  let info_timestamp = @ntlm.av_timestamp_of(target_info)
+  if timestamp_given {
+    match info_timestamp {
+      Some(value) =>
+        if value != timestamp {
+          fail(
+            "--timestamp disagrees with the challenge's MsvAvTimestamp; the blob's Time and AV 7 must be the same value",
+          )
+        }
+      None => ()
+    }
+  } else {
+    timestamp = match info_timestamp {
       Some(value) => value
       None => 0UL
     }

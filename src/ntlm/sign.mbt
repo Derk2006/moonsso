@@ -107,6 +107,11 @@ pub fn mac(
 
 ///|
 /// Compare a signature in constant time.
+///
+/// A signature check runs on bytes a peer sent, so unusable flags are a
+/// mismatch rather than an assertion: `can_sign` is false for a message that
+/// did not negotiate extended session security or that asks for key exchange,
+/// and a predicate must not abort because of the input it was asked to check.
 pub fn verify_mac(
   signing_key : Bytes,
   flags : UInt,
@@ -114,7 +119,7 @@ pub fn verify_mac(
   message : Bytes,
   signature : Bytes,
 ) -> Bool {
-  if signature.length() != 16 {
+  if signature.length() != 16 || !can_sign(flags) {
     return false
   }
   let expected = mac(signing_key, flags, seq_num, message)
@@ -146,6 +151,12 @@ pub fn verify_mech_list_mic(
   mech_list_der : Bytes,
   mic : Bytes,
 ) -> Bool {
+  // `signing_key` is strict about the flags because deriving a key without
+  // extended session security is meaningless. This function checks bytes from
+  // the wire, so that case is a rejection, not an abort.
+  if !can_sign(flags) {
+    return false
+  }
   verify_mac(
     signing_key(session_base_key, flags, true),
     flags,
@@ -174,6 +185,9 @@ pub fn verify_acceptor_mech_list_mic(
   mech_list_der : Bytes,
   mic : Bytes,
 ) -> Bool {
+  if !can_sign(flags) {
+    return false
+  }
   verify_mac(
     signing_key(session_base_key, flags, false),
     flags,

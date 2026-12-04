@@ -117,3 +117,35 @@ test "a changed mechanism list or a changed byte is rejected" {
     ),
   )
 }
+
+///|
+/// These functions check bytes a peer sent, and the flags come from the same
+/// message. A set this library cannot sign has to be a rejection: an
+/// assertion here would let a malformed message take the process down.
+test "a signature check with unusable flags returns false, not an abort" {
+  let mic = @ntlm.mech_list_mic(sign_session_key, sign_flags, sign_mech_list)
+  // Extended session security is what the signature function needs.
+  let without_ess = sign_flags & 0xFFF7FFFFU
+  assert_false(@ntlm.can_sign(without_ess))
+  assert_false(
+    @ntlm.verify_mech_list_mic(
+      sign_session_key, without_ess, sign_mech_list, mic,
+    ),
+  )
+  assert_false(
+    @ntlm.verify_acceptor_mech_list_mic(
+      sign_session_key, without_ess, sign_mech_list, mic,
+    ),
+  )
+  // Key exchange changes how the checksum is sealed, and is not implemented.
+  let with_key_exchange = sign_flags | 0x40000000U
+  assert_false(@ntlm.can_sign(with_key_exchange))
+  assert_false(
+    @ntlm.verify_mac(
+      sign_session_key, with_key_exchange, 0U, sign_mech_list, mic,
+    ),
+  )
+  assert_false(
+    @ntlm.verify_mac(sign_session_key, 0U, 0U, sign_mech_list, mic),
+  )
+}
