@@ -332,9 +332,12 @@ moon test
 
 ## Status
 
-0.4.3, December 2026. The client response, the server check, the MIC, the
+0.4.4, December 2026. The client response, the server check, the MIC, the
 `mechListMIC` in both directions and the HTTP conversation work in SPNEGO and
-bare NTLM; Kerberos is the next milestone. 0.4.3 fixes the edges found by a
+bare NTLM; Kerberos is the next milestone. 0.4.4 closes the last two of the
+same class: a security buffer offset near the 32-bit boundary wrapped the
+bounds check and made the parser index out of range, and an AV pair longer
+than 16 bits was truncated. 0.4.3 fixes the edges found by a
 line-by-line reading of the primitives and the parsers: the user name is
 uppercased with the Unicode simple mapping instead of ASCII-only
 `to_upper`, a 40-byte challenge without `TargetInfo` parses, the Version

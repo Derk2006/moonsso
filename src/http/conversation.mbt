@@ -31,6 +31,13 @@ fn le16(value : Int) -> Bytes {
 ///|
 /// One AV pair: 2-byte id, 2-byte length, value.
 fn av_pair(id : Int, value : Bytes) -> Bytes {
+  // Both fields are two bytes on the wire. Truncating either one while keeping
+  // the value would make every pair after it start at the wrong offset, which
+  // the acceptor reads as a malformed challenge rather than as the oversized
+  // name it actually is.
+  if id < 0 || id > 0xFFFF || value.length() > 0xFFFF {
+    abort("av_pair: an AV pair id and length must fit in 16 bits")
+  }
   @crypto.concat(@crypto.concat(le16(id), le16(value.length())), value)
 }
 

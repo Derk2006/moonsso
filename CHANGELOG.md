@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.4
+
+- `slice` rejects an out-of-range security buffer without indexing past the
+  end of the message. The bounds check was `offset + length > len`, and Int is
+  32 bits, so a wire offset of `0x7FFFFFF8` with length 12 wrapped negative and
+  slipped through: a 40-byte type 2 challenge — the smallest legal one — made
+  `parse_type2` abort with an out-of-range index. The check now compares
+  `length` against `len - offset`, which cannot wrap. Found after 0.4.3 by
+  probing the boundary rather than by the byte-flip fuzzer, which does not
+  reach a value that specific.
+- An AV pair whose id or value does not fit in 16 bits is refused instead of
+  being truncated while the value stays whole. The same class of defect as the
+  security buffer fixed in 0.4.3, in `av_pair` rather than `write_sec_buffer`.
+
 ## 0.4.3
 
 - The NTLMv2 hash uppercases the user name with the simple Unicode mapping

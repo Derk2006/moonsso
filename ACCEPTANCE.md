@@ -1,4 +1,4 @@
-# 验收记录 — MoonSSO 0.4.3
+# 验收记录 — MoonSSO 0.4.4
 
 本文件把报名材料里的每一句可验证的话，对应到一条能复跑的命令和它的实际输出。
 日期：2026-12-04。
@@ -21,7 +21,7 @@ CI 用的工具链比本地新，这一点是有意的：0.1.0 时期本地看�
 | # | 声明 | 命令 | 结果 |
 |---|---|---|---|
 | 1 | 类型检查零警告 | `moon check --deny-warn` | 只有 `Finished` 进度行，无任何 warning，退出码 0 |
-| 2 | 单元测试全过 | `moon test` | `Total tests: 87, passed: 87, failed: 0` |
+| 2 | 单元测试全过 | `moon test` | `Total tests: 89, passed: 89, failed: 0` |
 | 3 | wasm 后端可构建 | `moon build --target wasm` | 成功 |
 | 4 | wasm-gc 后端可构建 | `moon build --target wasm-gc` | 成功 |
 | 5 | js 后端可构建 | `moon build --target js` | 成功 |
@@ -57,6 +57,21 @@ CI 用的工具链比本地新，这一点是有意的：0.1.0 时期本地看�
 | 35 | 非 8 字节的 client challenge 是错误，不是 panic | 同上 | `answer` 抛 `Malformed` |
 | 36 | 选项缺值时报错 | `moonsso respond --challenge … --password` | `moonsso: missing value for --password` |
 | 37 | 未协商 `UNICODE` 的挑战被拒绝 | `moon test`（`src/http/http_test.mbt`） | `answer` 抛 `Malformed`；不会发出会被当作 OEM 读的 UTF-16 名字 |
+
+| 38 | 32 位边界的安全缓冲区偏移被拒绝而不 panic | `moon test`（`message_test.mbt`） | 5 个偏移值 × 6 个缓冲区全部抛 `BadField`；40 字节报文即可触发，测试进程不中止 |
+| 39 | 超出 16 位的 AV 对被拒绝而不截断 | `av_pair` 的长度断言 | 与 0.4.3 的安全缓冲区同类，id 或值过长即 abort |
+
+## 0.4.4 复核修正
+
+第六轮的 fuzz 没有撞出 panic，但它的变异方式是「翻 1–5 个字节」，很难正好凑出
+`0x7F FF FF F8` 这样的值。针对长度与偏移做定点探测后，发现一处真实的越界，
+以及一处同一类的静默截断。两处都已复现、修掉，并用遍历全部安全缓冲区的测试
+固定住。
+
+| 问题 | 修正 |
+|---|---|
+| `slice` 的边界判断写作 `offset + length > len`，而 Int 是 32 位：线上偏移 `0x7FFFFFF8` 加 12 会回绕成负数，判断失效，随后按下标拷贝越界。一个 40 字节的 type 2（合法挑战的最小长度）就能让 `parse_type2` 直接 abort | 改为先判 `offset > len`，再用不会回绕的 `length > len - offset`；`message_test.mbt` 对 5 个边界值 × 6 个缓冲区逐一断言被拒绝 |
+| `av_pair` 把 id 与值长度直接写进 2 字节字段，超过 65535 时静默截断，后续 AV 对的偏移全部错位 | id 或长度超出 16 位即 abort，与 `write_sec_buffer` 一致 |
 
 ## 0.4.3 复核修正
 
@@ -290,7 +305,7 @@ Registry index updated successfully
 Symbols updated successfully
 
 $ grep moonsso moon.mod
-  "Derk2006/moonsso@0.4.3",
+  "Derk2006/moonsso@0.4.4",
 
 $ moon test
 Total tests: 7, passed: 7, failed: 0.
@@ -306,7 +321,7 @@ MIC 为 16 字节、`can_sign` 为真、客户端 `mechListMIC` 为 16 字节、
 MIC 可校验）、固定 `mechListMIC` 向量的逐字节比对、抽掉 `[3]` 后必须被拒绝、
 不可签名的 flags 在 `verify_mac` 里返回 false、`josé` 与 `JOSÉ` 的 NTLMv2
 哈希逐字节等于独立复算值、以及 40 字节的无 `TargetInfo` 挑战可解析。
-0.4.3 在该工程里 7 个测试通过、`moon check` 无警告。
+0.4.4 在该工程里 7 个测试通过、`moon check` 无警告。
 
 这个工程在 0.4.1 时还纠正了一处测试写法：只开 `require_mech_list_mic` 时挑战
 不要求 NTLM 消息 MIC，`type3.mic()` 本来就是空的；要断言消息 MIC 必须同时

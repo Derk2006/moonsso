@@ -123,6 +123,69 @@ test "a broken signature is rejected" {
 }
 
 ///|
+test "an offset that would overflow the bounds check is rejected, not a panic" {
+  // A security buffer offset is 32 bits on the wire and Int is 32 bits, so
+  // 0x7FFFFFF8 + 12 wraps negative. The addition used to be the only bounds
+  // check, which meant this 40-byte message — the smallest legal challenge —
+  // reached the copy loop and indexed out of bounds.
+  let bytes = FixedArray::make(40, b'\x00')
+  let signature = b"NTLMSSP\x00"
+  for i = 0; i < 8; i = i + 1 {
+    bytes[i] = signature[i]
+  }
+  bytes[8] = b'\x02'
+  bytes[12] = b'\x0c'
+  let offset = 0x7FFFFFF8U
+  for i = 0; i < 4; i = i + 1 {
+    bytes[16 + i] = ((offset >> (i * 8)) & 0xFFU).to_byte()
+  }
+  let mut rejected = false
+  try {
+    let _ = @ntlm.parse_type2(FixedArray::unsafe_reinterpret_as_bytes(bytes))
+  } catch {
+    _ => rejected = true
+  }
+  assert_true(rejected)
+}
+
+///|
+test "offsets near the 32-bit boundary are rejected, not a panic" {
+  // Every security buffer offset is a 32-bit field, and Int is 32 bits. Each
+  // value below either wraps when 16 is added to it or is simply far past the
+  // end of the message; the parser has to reject all of them.
+  let offsets = [0x7FFFFFF8U, 0x7FFFFFFFU, 0x80000000U, 0xFFFFFFF0U, 0xFFFFFFFFU]
+  // Type 2: the target name buffer starts at 12, type 3: five buffers from 12.
+  let fields = [(2, 12), (3, 12), (3, 20), (3, 28), (3, 36), (3, 44)]
+  for field in fields {
+    let (kind, at) = field
+    for offset in offsets {
+      let wire = FixedArray::make(if kind == 2 { 40 } else { 64 }, b'\x00')
+      let signature = b"NTLMSSP\x00"
+      for i = 0; i < 8; i = i + 1 {
+        wire[i] = signature[i]
+      }
+      wire[8] = if kind == 2 { b'\x02' } else { b'\x03' }
+      wire[at] = b'\x0c'
+      for i = 0; i < 4; i = i + 1 {
+        wire[at + 4 + i] = ((offset >> (i * 8)) & 0xFFU).to_byte()
+      }
+      let bytes = FixedArray::unsafe_reinterpret_as_bytes(wire)
+      let mut rejected = false
+      try {
+        if kind == 2 {
+          let _ = @ntlm.parse_type2(bytes)
+        } else {
+          let _ = @ntlm.parse_type3(bytes)
+        }
+      } catch {
+        _ => rejected = true
+      }
+      assert_true(rejected)
+    }
+  }
+}
+
+///|
 test "a message of the wrong type is rejected" {
   let type1 = @ntlm.encode_type1(flags_all)
   let mut rejected = false

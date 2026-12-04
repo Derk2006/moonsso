@@ -39,7 +39,16 @@ fn has_signature(data : Bytes) -> Bool {
 
 ///|
 fn slice(data : Bytes, offset : Int, length : Int) -> Bytes raise MessageError {
-  if offset < 0 || length < 0 || offset + length > data.length() {
+  // `offset + length` overflows: an offset field is read straight off the wire
+  // as a 32-bit integer, and Int is 32 bits, so 0x7FFFFFF8 + 12 wraps to a
+  // negative number. The old check let that through and the copy below indexed
+  // out of bounds — a 40-byte hostile challenge could panic the parser. Compare
+  // against `data.length() - offset` instead: offset is already known not to
+  // exceed the length, so the subtraction cannot wrap either.
+  if offset < 0 ||
+    length < 0 ||
+    offset > data.length() ||
+    length > data.length() - offset {
     raise BadField(offset, length, data.length())
   }
   let out = FixedArray::make(length, b'\x00')
