@@ -18,6 +18,8 @@ pub fn rc4(Bytes, Bytes) -> Bytes
 
 pub fn read_u32le(Bytes, Int) -> UInt
 
+pub fn read_u64le(Bytes, Int) -> UInt64
+
 pub fn to_hex(Bytes) -> String
 
 pub fn write_u64le(FixedArray[Byte], Int, UInt64) -> Unit

@@ -4,6 +4,14 @@ package "Derk2006/moonsso/src/ntlm"
 // Values
 pub fn acceptor_mech_list_mic(Bytes, UInt, Bytes) -> Bytes
 
+pub fn av_flags_of(Bytes) -> UInt
+
+pub fn av_timestamp_of(Bytes) -> UInt64?
+
+pub fn blob_claims_mic(Bytes) -> Bool
+
+pub fn can_sign(UInt) -> Bool
+
 pub fn compute_mic(Bytes, Bytes, Bytes, Bytes) -> Bytes
 
 pub fn encode_type1(UInt) -> Bytes
@@ -52,6 +60,8 @@ pub fn verify_mic(Bytes, Bytes, Bytes, Bytes) -> Bool
 
 pub fn verify_response(String, String, String, Bytes, Bytes) -> Bool
 
+pub fn with_av_flags(Bytes, UInt) -> Bytes
+
 // Errors
 pub suberror MessageError {
   Truncated(Int)
@@ -74,6 +84,7 @@ pub fn Type2::has_timestamp(Self) -> Bool
 pub fn Type2::requires_mic(Self) -> Bool
 pub fn Type2::server_challenge(Self) -> Bytes
 pub fn Type2::target_name(Self) -> Bytes
+pub fn Type2::timestamp(Self) -> UInt64?
 
 pub struct Type3 {
   flags : UInt
