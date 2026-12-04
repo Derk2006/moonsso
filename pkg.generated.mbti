@@ -32,6 +32,8 @@ pub fn encode_type3_with_mic(String, String, String, Bytes, Bytes, Bytes, UInt, 
 
 pub fn is_ntlmssp(Bytes) -> Bool
 
+pub fn is_ntlmssp_oid(Bytes) -> Bool
+
 pub fn is_spnego(Bytes) -> Bool
 
 pub fn lmv2_response(String, String, String, Bytes, Bytes) -> Bytes
@@ -65,6 +67,8 @@ pub fn parse_type2(Bytes) -> @ntlm.Type2 raise @ntlm.MessageError
 pub fn parse_type3(Bytes) -> @ntlm.Type3 raise @ntlm.MessageError
 
 pub fn preferred(Array[@http.Challenge]) -> @http.Challenge?
+
+pub fn selected_mech(Bytes) -> Bytes? raise @spnego.DerError
 
 pub fn session_base_key(String, String, String, Bytes) -> Bytes
 

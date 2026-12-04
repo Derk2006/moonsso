@@ -363,3 +363,86 @@ test "a rejected negotiation is not answered" {
   }
   assert_true(raised)
 }
+
+///|
+/// The client challenge is eight bytes by definition. A caller who passes a
+/// shorter one to `with_fixed_challenge` used to reach `make_blob`'s assertion
+/// inside `answer`, which is a panic in a function that already returns
+/// errors.
+test "a client challenge that is not eight bytes is an error, not a panic" {
+  let client = @http.Client::with_fixed_challenge(
+    "User", "Domain", "Password", b"\x00\x00\x00\x00", 0UL,
+  )
+  let server = @http.Server::new("User", "Domain", "Password", CHALLENGE)
+  let challenge = server.challenge_for(client.start())
+  let mut raised = false
+  try {
+    client.answer(challenge) |> ignore
+  } catch {
+    _ => raised = true
+  }
+  assert_true(raised)
+}
+
+///|
+/// An authenticate message is only an answer to a challenge this server
+/// issued. Without that guard a fresh `Server` — whose configured challenge is
+/// public in this API — would accept a proof built against the known value and
+/// skip the exchange entirely.
+test "an answer with no challenge behind it is refused" {
+  let client = @http.Client::new("User", "Domain", "Password")
+  let issuer = @http.Server::new("User", "Domain", "Password", CHALLENGE)
+  let answer = client.answer(issuer.challenge_for(client.start()))
+  let fresh = @http.Server::new("User", "Domain", "Password", CHALLENGE)
+  assert_false(fresh.accept(answer))
+}
+
+///|
+/// RFC 4178 4.2.2 requires the initiator to check the selected mechanism. A
+/// token that names Kerberos while carrying an NTLM challenge is a
+/// contradiction, and answering it would report a negotiation that never
+/// happened.
+test "a supportedMech other than NTLMSSP is refused" {
+  let client = @http.Client::new("User", "Domain", "Password")
+  let server = @http.Server::new("User", "Domain", "Password", CHALLENGE)
+  let challenge = server.challenge_for(client.start())
+  let bare = @spnego.unwrap(@http.parse_authorization(challenge).token())
+  // 1.2.840.113554.1.2.2, the Kerberos V5 OID.
+  let wrong = @spnego.wrap_targ_with_mech(
+    bare,
+    Some(@spnego.AcceptIncomplete),
+    Some(b"\x2a\x86\x48\x86\xf7\x12\x01\x02\x02"),
+    None,
+  )
+  let header = "Negotiate " + @ntlm.token_to_header(wrong)
+  let mut raised = false
+  try {
+    client.answer(header) |> ignore
+  } catch {
+    _ => raised = true
+  }
+  assert_true(raised)
+}
+
+///|
+/// Every string in the authenticate message is UTF-16. A challenge that never
+/// negotiated UNICODE is asking for OEM names, which this library cannot
+/// encode; answering anyway would be read as OEM and fail to find the account.
+test "a challenge without UNICODE is refused, not answered as UTF-16" {
+  let type2 = @ntlm.encode_type2(
+    0x00088210U,
+    b"\x01\x23\x45\x67\x89\xab\xcd\xef",
+    b"",
+    b"",
+  )
+  let token = @spnego.wrap_challenge(type2, @spnego.AcceptIncomplete)
+  let header = "Negotiate " + @ntlm.token_to_header(token)
+  let client = @http.Client::new("User", "Domain", "Password")
+  let mut raised = false
+  try {
+    client.answer(header) |> ignore
+  } catch {
+    _ => raised = true
+  }
+  assert_true(raised)
+}

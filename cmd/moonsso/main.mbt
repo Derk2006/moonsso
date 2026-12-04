@@ -217,7 +217,10 @@ fn cmd_respond(args : Array[String]) -> Unit raise {
       i = i + 1
       continue
     }
-    let value = if i + 1 < args.length() { args[i + 1] } else { "" }
+    if i + 1 >= args.length() {
+      fail("missing value for " + key)
+    }
+    let value = args[i + 1]
     match key {
       "--user" => user = value
       "--domain" => domain = value
@@ -291,7 +294,10 @@ fn cmd_verify(args : Array[String]) -> Unit raise {
   let mut i = 0
   while i < args.length() {
     let key = args[i]
-    let value = if i + 1 < args.length() { args[i + 1] } else { "" }
+    if i + 1 >= args.length() {
+      fail("missing value for " + key)
+    }
+    let value = args[i + 1]
     match key {
       "--user" => user = value
       "--domain" => domain = value
@@ -375,7 +381,10 @@ fn cmd_answer(args : Array[String]) -> Unit raise {
       i = i + 1
       continue
     }
-    let value = if i + 1 < args.length() { args[i + 1] } else { "" }
+    if i + 1 >= args.length() {
+      fail("missing value for " + key)
+    }
+    let value = args[i + 1]
     match key {
       "--user" => user = value
       "--domain" => domain = value
@@ -426,7 +435,10 @@ fn cmd_negotiate(args : Array[String]) -> Unit raise {
       i = i + 1
       continue
     }
-    let value = if i + 1 < args.length() { args[i + 1] } else { "" }
+    if i + 1 >= args.length() {
+      fail("missing value for " + key)
+    }
+    let value = args[i + 1]
     match key {
       "--user" => user = value
       "--domain" => domain = value

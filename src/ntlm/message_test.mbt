@@ -36,9 +36,12 @@ test "NEGOTIATE_VERSION writes a real Version field, not eight zero bytes" {
   let versioned = flags_all | 0x02000000U
   let wire = @ntlm.encode_type1(versioned)
   assert_eq(wire.length(), 40)
-  // MS-NLMP 2.2.1.1: major 0x0A, revision 0x0F.
+  // MS-NLMP 2.2.1.1: major, minor, then the build as a little-endian 16-bit
+  // number: 19041 = 0x4A61, so 61 4A at offsets 34 and 35, not 4A 61.
   assert_eq(wire[32].to_int(), 0x0A)
-  assert_eq(wire[34].to_int(), 0x4A)
+  assert_eq(wire[33].to_int(), 0x00)
+  assert_eq(wire[34].to_int(), 0x61)
+  assert_eq(wire[35].to_int(), 0x4A)
   assert_eq(wire[39].to_int(), 0x0F)
   // Both security buffers point past the Version, at 40.
   assert_eq(@crypto.read_u32le(wire, 20).reinterpret_as_int(), 40)
@@ -183,4 +186,49 @@ test "the challenge timestamp is read from MsvAvTimestamp" {
     Some(_) => abort("unexpected timestamp")
     None => ()
   }
+}
+
+///|
+/// MS-NLMP 2.2.1.2 makes `TargetInfoFields` optional. A 40-byte challenge is
+/// the shape a server sends when it does not set `NEGOTIATE_TARGET_INFO`;
+/// requiring 48 bytes rejected a legal message before the client ever saw it.
+test "a challenge without TargetInfo is legal" {
+  let wire = @ntlm.token_from_header(
+    "TlRMTVNTUAACAAAAAAAAACgAAAARgggAASNFZ4mrze8AAAAAAAAAAA==",
+  )
+  assert_eq(wire.length(), 40)
+  let parsed = @ntlm.parse_type2(wire)
+  assert_eq(parsed.flags(), 0x00088211U)
+  assert_eq(@crypto.to_hex(parsed.server_challenge()), "0123456789abcdef")
+  assert_eq(parsed.target_name().length(), 0)
+  assert_eq(parsed.av_pairs().length(), 0)
+}
+
+///|
+/// With no `TargetInfoFields`, the optional Version field follows the reserved
+/// word directly. Reading bytes 40..48 as a security buffer would read the
+/// Version — ten bytes at a four-gigabyte offset — so the flag, not the length,
+/// decides whether that field exists.
+test "a Version field is not mistaken for TargetInfo" {
+  // Version + the common flags, but no NEGOTIATE_TARGET_INFO.
+  let full = @ntlm.encode_type2(
+    0x02088211U,
+    b"\x01\x23\x45\x67\x89\xab\xcd\xef",
+    b"",
+    b"",
+  )
+  // `encode_type2` always writes an empty TargetInfoFields descriptor; drop it
+  // so the Version moves from 48 to 40 and the message is 48 bytes.
+  let short = FixedArray::make(48, b'\x00')
+  for i = 0; i < 40; i = i + 1 {
+    short[i] = full[i]
+  }
+  for i = 0; i < 8; i = i + 1 {
+    short[40 + i] = full[48 + i]
+  }
+  let wire = FixedArray::unsafe_reinterpret_as_bytes(short)
+  let parsed = @ntlm.parse_type2(wire)
+  assert_eq(parsed.flags(), 0x02088211U)
+  assert_eq(parsed.av_pairs().length(), 0)
+  assert_eq(parsed.target_name().length(), 0)
 }

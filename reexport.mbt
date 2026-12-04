@@ -44,6 +44,8 @@ pub using @spnego {
   wrap_final,
   mech_list_der,
   offered_mech_list,
+  selected_mech,
+  is_ntlmssp_oid,
   unwrap,
   parse_neg_targ,
   is_ntlmssp,

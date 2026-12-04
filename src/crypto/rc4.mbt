@@ -12,21 +12,25 @@ pub struct Rc4 {
 }
 
 ///|
-/// Key schedule. Keys of 1..256 bytes are accepted; empty keys are rejected by
-/// returning an identity cipher rather than by panicking.
+/// Key schedule. Keys of 1..256 bytes are accepted; an empty key has no
+/// schedule to build, so it yields the identity cipher rather than a panic.
+/// That is a guard against misuse, not a mode: a zeroed state makes every
+/// keystream byte zero, so `apply` returns its input unchanged. Callers must
+/// still treat an empty key as a bug.
 pub fn Rc4::new(key : Bytes) -> Rc4 {
+  if key.length() == 0 {
+    return { state: FixedArray::make(256, 0), i: 0, j: 0 }
+  }
   let state = FixedArray::make(256, 0)
   for i = 0; i < 256; i = i + 1 {
     state[i] = i
   }
-  if key.length() > 0 {
-    let mut j = 0
-    for i = 0; i < 256; i = i + 1 {
-      j = (j + state[i] + key[i % key.length()].to_int()) & 0xFF
-      let tmp = state[i]
-      state[i] = state[j]
-      state[j] = tmp
-    }
+  let mut j = 0
+  for i = 0; i < 256; i = i + 1 {
+    j = (j + state[i] + key[i % key.length()].to_int()) & 0xFF
+    let tmp = state[i]
+    state[i] = state[j]
+    state[j] = tmp
   }
   { state, i: 0, j: 0, }
 }

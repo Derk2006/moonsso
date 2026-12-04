@@ -88,3 +88,12 @@ test "rc4: applying twice restores the input" {
   let message = b"the quick brown fox jumps over the lazy dog"
   assert_eq(to_hex(rc4(key, rc4(key, message))), to_hex(message))
 }
+
+///|
+/// An empty key has no schedule. The documented contract is the identity
+/// cipher rather than a panic, which is what a zeroed state produces: every
+/// keystream byte is zero.
+test "rc4: an empty key is the identity, not a panic" {
+  assert_eq(to_hex(rc4(b"", b"hello")), to_hex(b"hello"))
+  assert_eq(to_hex(rc4(b"", b"")), "")
+}

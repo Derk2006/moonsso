@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.4.3
+
+- The NTLMv2 hash uppercases the user name with the simple Unicode mapping
+  that MS-NLMP 3.1.5.1.3 and Windows use, instead of `String::to_upper`, which
+  only touches ASCII. `josé` hashed as `JOSé`, so an account whose name has a
+  lowercase non-ASCII letter failed even with the right password. The table is
+  generated from Unicode 15.1 by `scripts/gen_upper_table.py`;
+  `scripts/check_unicode_hash.py` recomputes the proof independently in CI.
+- `parse_type2` accepts a challenge without `TargetInfoFields`. MS-NLMP
+  2.2.1.2 makes the field optional, and the parser required 48 bytes, so every
+  legal 40-byte challenge ended in `Truncated`. `NEGOTIATE_TARGET_INFO` now
+  decides whether the field is read, which also stops a Version field from
+  being read as a security buffer when TargetInfo is absent.
+- The Version field's build number was byte-swapped: 19041 (0x4A61) went out as
+  `4A 61`, which is build 24906. Both `encode_type1` and `encode_type2` used
+  the same constant.
+- `Client::answer` raises instead of aborting when the configured client
+  challenge is not eight bytes, refuses a `supportedMech` that names a
+  mechanism other than NTLMSSP (RFC 4178 4.2.2), and publishes
+  `last_session_key`/`last_flags` only after an answer was built. A refused
+  answer used to leave the previous session's key in place for
+  `verify_acceptor_mic`.
+- `Server::accept` refuses an answer when this instance never issued a
+  challenge, instead of verifying a proof against the configured challenge and
+  skipping the exchange.
+- `encode_type3_with_mic` rejects a MIC that is neither empty nor 16 bytes
+  instead of silently emitting an unsigned message, and `write_sec_buffer`
+  aborts when a field does not fit in its 16-bit length instead of truncating
+  the number while the payload stays whole.
+- `Rc4::new(b"")` returns the identity cipher its comment promised. It used to
+  run the permutation on an unkeyed state anyway.
+- The CLI reports a missing option value instead of reading it as an empty
+  string: `--password` at the end of the line was a silent empty password.
+
 ## 0.4.2
 
 - `moonsso respond` no longer traps on a non-BMP character in `--challenge` or

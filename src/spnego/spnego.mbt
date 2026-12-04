@@ -365,6 +365,32 @@ pub fn parse_neg_targ(token : Bytes) -> NegTarg raise DerError {
 }
 
 ///|
+/// Whether a `supportedMech` value is the NTLMSSP OID (1.3.6.1.4.1.311.2.2.10).
+pub fn is_ntlmssp_oid(mech : Bytes) -> Bool {
+  if mech.length() != OID_NTLMSSP.length() {
+    return false
+  }
+  let mut same = true
+  for i = 0; i < mech.length(); i = i + 1 {
+    if mech[i] != OID_NTLMSSP[i] {
+      same = false
+    }
+  }
+  same
+}
+
+///|
+/// The mechanism an acceptor selected, when its token states one.
+///
+/// RFC 4178 4.2.2 puts `supportedMech` in the first `NegTokenTarg` the
+/// acceptor sends. A token that predates that field — or one that is not a
+/// `NegTokenTarg` at all — says nothing, which callers treat as "not stated"
+/// rather than as a rejection.
+pub fn selected_mech(token : Bytes) -> Bytes? raise DerError {
+  parse_neg_targ(token).supported_mech()
+}
+
+///|
 /// A `NegTokenTarg` with a state, the selected mechanism and, when the server
 /// asked for one, a `mechListMIC`.
 ///

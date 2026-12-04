@@ -18,9 +18,10 @@ const SIGNATURE : Bytes = b"NTLMSSP\x00"
 
 ///|
 /// The only Version field this library emits: Windows 10, build 19041,
-/// revision 15. MS-NLMP 2.2.1.1 requires major 0x0A and revision 0x0F, so a
-/// zero-filled eight-byte slot is not a valid Version.
-const VERSION_FIELD : Bytes = b"\x0a\x00\x4a\x61\x00\x00\x00\x0f"
+/// revision 15. MS-NLMP 2.2.1.1 requires major 0x0A and revision 0x0F, and the
+/// build is a little-endian 16-bit number (19041 = 0x4A61, so `61 4A` on the
+/// wire), so a zero-filled eight-byte slot is not a valid Version.
+const VERSION_FIELD : Bytes = b"\x0a\x00\x61\x4a\x00\x00\x00\x0f"
 
 ///|
 fn has_signature(data : Bytes) -> Bool {
@@ -66,6 +67,12 @@ fn write_sec_buffer(
   length : Int,
   offset : Int,
 ) -> Unit {
+  // MS-NLMP gives both the length and the allocated length two bytes. Writing
+  // a longer field would silently publish the low 16 bits while the payload
+  // stayed whole, and the peer would read the message at the wrong offsets.
+  if length < 0 || length > 0xFFFF {
+    abort("write_sec_buffer: a security buffer length must fit in 16 bits")
+  }
   out[at] = (length & 0xFF).to_byte()
   out[at + 1] = ((length >> 8) & 0xFF).to_byte()
   out[at + 2] = (length & 0xFF).to_byte()
@@ -126,20 +133,35 @@ pub struct Type2 {
 ///|
 /// Parse a type 2 challenge. `target_info` is returned exactly as sent,
 /// including its end-of-list pair; `make_blob` wants it without.
+///
+/// `TargetInfoFields` is optional in MS-NLMP 2.2.1.2: `NEGOTIATE_TARGET_INFO`
+/// is what says the field is present. A challenge that omits it is 40 bytes,
+/// and one that carries only the Version field is 48 — reading bytes 40..48 as
+/// a security buffer in that second case would read the Version instead, so
+/// the flag decides, not the length alone.
 pub fn parse_type2(data : Bytes) -> Type2 raise MessageError {
   if message_type(data) != 2 {
     raise BadMessageType(message_type(data))
   }
-  if data.length() < 48 {
+  if data.length() < 40 {
     raise Truncated(data.length())
   }
   let (name_len, name_off) = read_sec_buffer(data, 12)
   let challenge = slice(data, 24, 8)
-  let (info_len, info_off) = read_sec_buffer(data, 40)
+  let flags = @crypto.read_u32le(data, 20)
+  let has_info = (flags & 0x00800000U) != 0U
+  if has_info && data.length() < 48 {
+    raise Truncated(data.length())
+  }
+  let info = if has_info {
+    let (info_len, info_off) = read_sec_buffer(data, 40)
+    if info_len == 0 { b"" } else { slice(data, info_off, info_len) }
+  } else {
+    b""
+  }
   let name = if name_len == 0 { b"" } else { slice(data, name_off, name_len) }
-  let info = if info_len == 0 { b"" } else { slice(data, info_off, info_len) }
   {
-    flags: @crypto.read_u32le(data, 20),
+    flags,
     server_challenge: challenge,
     target_name: name,
     target_info: info,
@@ -445,8 +467,9 @@ pub fn encode_type3(
 /// message that carries a MIC has to carry the Version field before it,
 /// otherwise the MIC lands at 64 and the server reads it as the tail of the
 /// Version. Passing 16 bytes here writes both and starts the payload at 88;
-/// passing an empty value writes neither. Any other length is treated as
-/// "no MIC" — the caller has nothing valid to say at that size.
+/// passing an empty value writes neither. Any other length is a programming
+/// error: silently emitting an unsigned message when the caller asked for a
+/// MIC is the kind of downgrade that fails later with no clue why.
 pub fn encode_type3_with_mic(
   user : String,
   domain : String,
@@ -457,6 +480,9 @@ pub fn encode_type3_with_mic(
   flags : UInt,
   mic : Bytes,
 ) -> Bytes {
+  if mic.length() != 0 && mic.length() != 16 {
+    abort("encode_type3_with_mic: a MIC is 16 bytes")
+  }
   let dom = @utf16.encode(domain, endianness=Little)
   let usr = @utf16.encode(user, endianness=Little)
   let ws = @utf16.encode(workstation, endianness=Little)

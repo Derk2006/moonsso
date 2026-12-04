@@ -10,6 +10,8 @@ pub fn enumerated(Int) -> Bytes
 
 pub fn is_ntlmssp(Bytes) -> Bool
 
+pub fn is_ntlmssp_oid(Bytes) -> Bool
+
 pub fn is_spnego(Bytes) -> Bool
 
 pub fn mech_list_der() -> Bytes
@@ -23,6 +25,8 @@ pub fn oid(Bytes) -> Bytes
 pub fn parse_neg_targ(Bytes) -> NegTarg raise DerError
 
 pub fn read_tlv(Bytes, Int) -> Tlv raise DerError
+
+pub fn selected_mech(Bytes) -> Bytes? raise DerError
 
 pub fn sequence(Bytes) -> Bytes
 

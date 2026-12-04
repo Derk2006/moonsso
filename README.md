@@ -44,6 +44,11 @@ challenge, and until now there was nothing in the ecosystem that could.
 
 - **NTLMv1 and LM.** Both are weaker than the protocol that replaced them and
   every server that matters negotiates v2. Refusing them is a feature.
+- **Full case folding in user names.** MS-NLMP uppercases the name before
+  hashing, and the mapping is the simple one: `josé` and `JOSÉ` agree, while a
+  character with no one-to-one uppercase stays put (`ß` is not `SS`). A peer
+  that applies Python's full `str.upper()` disagrees on such names; this
+  library follows Windows, because Windows is the side that checks the hash.
 - **Kerberos.** Planned, not present. `src/crypto` already carries the RC4 and
   HMAC-MD5 that RC4-HMAC needs, which is why it is laid out this way.
 - **Message signing and sealing.** RC4 is implemented because the protocol
@@ -304,6 +309,13 @@ pair and insists on the full tail: AV pairs, an end-of-list pair, then the four
 reserved bytes. A blob that ends one field early fails the build instead of
 being accepted by our own verifier.
 
+The user name is uppercased before hashing, and that step is checked on its
+own: `scripts/check_unicode_hash.py` recomputes the response for `josé`,
+`straße`, `ışık`, a Greek name and a non-BMP character with a from-scratch
+MD4 and the one-code-point uppercase mapping, then compares the bytes with the
+CLI's output. A client that used ASCII-only uppercase (or Python's full `ß` to
+`SS` conversion) disagrees on that vector.
+
 `pyspnego` 0.13, an independent implementation, is used in both directions:
 its pure-Python acceptor has to accept the type 3 this library produces, and
 it also has to accept a signed answer produced by `moonsso answer` from a
@@ -320,19 +332,22 @@ moon test
 
 ## Status
 
-0.4.2, December 2026. The client response, the server check, the MIC, the
+0.4.3, December 2026. The client response, the server check, the MIC, the
 `mechListMIC` in both directions and the HTTP conversation work in SPNEGO and
-bare NTLM; Kerberos is the next milestone. 0.4.2 hardens the edges: the CLI
-reports malformed hex and timestamps instead of trapping or wrapping, it
-refuses a `--timestamp` that disagrees with the challenge's AV pair, the
-signature predicates return false for flags that cannot be signed instead of
-asserting, and a `rejected` negotiation is not answered. 0.4.1 was the
-correctness pass over 0.4.0: the client uses the challenge's
-`MsvAvTimestamp` and records the MIC in `MsvAvFlags`, the authenticate message
-carries the negotiated flags rather than the whole offer, and the acceptor
-verifies a MIC the message claims. 0.4.0 added the mechanism-level signature
-function (MS-NLMP 3.4.5), `request-mic` handling and the four-request HTTP
-round it implies.
+bare NTLM; Kerberos is the next milestone. 0.4.3 fixes the edges found by a
+line-by-line reading of the primitives and the parsers: the user name is
+uppercased with the Unicode simple mapping instead of ASCII-only
+`to_upper`, a 40-byte challenge without `TargetInfo` parses, the Version
+field reports build 19041 instead of a byte-swapped 24906, the client checks
+the acceptor's `supportedMech`, a failed answer no longer leaves the previous
+session key behind, the server refuses an answer it never challenged, and
+oversized fields are rejected instead of silently truncated. 0.4.2 hardened
+the CLI and the signature predicates; 0.4.1 was the correctness pass over
+0.4.0: the client uses the challenge's `MsvAvTimestamp` and records the MIC in
+`MsvAvFlags`, the authenticate message carries the negotiated flags rather
+than the whole offer, and the acceptor verifies a MIC the message claims.
+0.4.0 added the mechanism-level signature function (MS-NLMP 3.4.5),
+`request-mic` handling and the four-request HTTP round it implies.
 
 ## License
 

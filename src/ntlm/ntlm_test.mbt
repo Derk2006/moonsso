@@ -28,6 +28,39 @@ test "ntlmv2 hash of User in Domain" {
 }
 
 ///|
+/// MS-NLMP 3.1.5.1.3 says `Uppercase(User)`, and the uppercase Windows applies
+/// is the simple one-code-point mapping. These reference values come from a
+/// from-scratch MD4 plus that mapping (`scripts/check_unicode_hash.py`).
+test "the user name is uppercased with the simple Unicode mapping" {
+  // é -> É. The two spellings have to agree: a server uppercases the account
+  // name, so a client that leaves é alone hashes a different identity.
+  assert_eq(
+    @crypto.to_hex(@ntlm.ntlmv2_hash("josé", "Domain", "Password")),
+    "3310a3d2eaed47857067cd64498f3164",
+  )
+  assert_eq(
+    @crypto.to_hex(@ntlm.ntlmv2_hash("JOSÉ", "Domain", "Password")),
+    "3310a3d2eaed47857067cd64498f3164",
+  )
+  // ı -> I and ş -> Ş are outside ASCII as well.
+  assert_eq(
+    @crypto.to_hex(@ntlm.ntlmv2_hash("ışık", "Domain", "Password")),
+    "8dff13e7848fe5a7c1e79e871f2d381d",
+  )
+  // ß has no one-to-one uppercase and stays put. Python's str.upper() maps it
+  // to SS; Windows does not, and Windows is the peer that checks the hash.
+  assert_eq(
+    @crypto.to_hex(@ntlm.ntlmv2_hash("straße", "Domain", "Password")),
+    "d63cd23eda76b551cec5780aa8f94b13",
+  )
+  // A non-BMP character is one code point and has no uppercase here.
+  assert_eq(
+    @crypto.to_hex(@ntlm.ntlmv2_hash("😀", "Domain", "Password")),
+    "652de81ddaf208320dc65df58e7eefa1",
+  )
+}
+
+///|
 test "lmv2 response" {
   assert_eq(
     @crypto.to_hex(

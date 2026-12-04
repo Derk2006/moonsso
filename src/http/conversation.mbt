@@ -231,6 +231,13 @@ fn challenge_rejected(token : Bytes) -> Bool {
 /// `mechListMIC` when the acceptor asked for it. The two MICs are different
 /// values over different bytes and are computed separately.
 pub fn Client::answer(self : Client, www_authenticate : String) -> String raise {
+  // An answer that does not get built must not leave the previous exchange's
+  // key behind: `verify_acceptor_mic` keys off these fields, and a caller that
+  // catches the error would otherwise be checking a session that never
+  // happened.
+  self.last_session_key = b""
+  self.last_flags = 0U
+  self.last_mech_list_mic = b""
   let challenges = parse_challenges(www_authenticate)
   let challenge = match preferred(challenges) {
     Some(c) => c
@@ -241,8 +248,34 @@ pub fn Client::answer(self : Client, www_authenticate : String) -> String raise 
     challenge_rejected(challenge.token()) {
     raise Malformed("the acceptor rejected the negotiation")
   }
+  // RFC 4178 4.2.2: the initiator must confirm that the mechanism the
+  // acceptor selected is one it offered. An acceptor that names another
+  // mechanism and then sends an NTLM token is contradicting itself; parsing
+  // the token anyway would paper over a negotiation that did not happen.
+  if self.spnego && same_scheme(challenge.scheme(), "Negotiate") {
+    let selected = @spnego.selected_mech(challenge.token()) catch {
+      _ => (None : Bytes?)
+    }
+    match selected {
+      Some(mech) =>
+        if !@spnego.is_ntlmssp_oid(mech) {
+          raise Malformed("the acceptor selected a mechanism other than NTLMSSP")
+        }
+      None => ()
+    }
+  }
+  if self.client_challenge.length() != 8 {
+    raise Malformed("the client challenge must be 8 bytes")
+  }
   let bare = @spnego.unwrap(challenge.token())
   let msg = @ntlm.parse_type2(bare)
+  // Every string below is UTF-16LE. A challenge that did not negotiate
+  // UNICODE is asking for OEM names, which this library has no codepage table
+  // to encode; reporting the bit anyway would describe a session the server
+  // cannot read, and the failure would surface as "wrong password".
+  if (msg.flags() & 0x00000001U) == 0U {
+    raise Malformed("the challenge did not negotiate UNICODE")
+  }
   // The authenticate message reports the features both sides selected, not
   // everything the client offered. Keeping a bit the acceptor never offered
   // would describe a session the server did not agree to. The target-type
@@ -277,8 +310,6 @@ pub fn Client::answer(self : Client, www_authenticate : String) -> String raise 
     self.password,
     first16(nt),
   )
-  self.last_session_key = key
-  self.last_flags = flags
   let type3 = if wants_mic {
     // The MIC covers the negotiate message, the challenge and the answer, with
     // the MIC field itself zero while it is computed.
@@ -315,7 +346,7 @@ pub fn Client::answer(self : Client, www_authenticate : String) -> String raise 
       flags,
     )
   }
-  if self.spnego && same_scheme(challenge.scheme(), "Negotiate") {
+  let answer = if self.spnego && same_scheme(challenge.scheme(), "Negotiate") {
     if challenge_wants_mic(challenge.token()) {
       if !@ntlm.can_sign(flags) {
         raise Malformed(
@@ -338,6 +369,11 @@ pub fn Client::answer(self : Client, www_authenticate : String) -> String raise 
     self.last_mech_list_mic = b""
     authorization_header("NTLM", type3)
   }
+  // Only a complete answer publishes the session. Everything that can reject
+  // the exchange above runs before this point.
+  self.last_session_key = key
+  self.last_flags = flags
+  answer
 }
 
 ///|
@@ -519,6 +555,13 @@ pub fn Server::challenge_for(
 /// proof, the message MIC when one was demanded, and the `mechListMIC` when the
 /// challenge asked for it.
 pub fn Server::accept(self : Server, authorization : String) -> Bool raise {
+  // An authenticate message is only meaningful against a challenge this
+  // server issued. Accepting one on a fresh instance would skip the challenge
+  // step entirely, leaving `last_type1`/`last_type2` empty for the MIC check
+  // and turning the API's implicit sequence into an optional one.
+  if self.last_type2.length() == 0 {
+    return false
+  }
   let request = parse_authorization(authorization)
   let token = request.token()
   let bare = @spnego.unwrap(token)

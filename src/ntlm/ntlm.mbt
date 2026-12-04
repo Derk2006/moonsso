@@ -16,11 +16,12 @@ pub fn nt_hash(password : String) -> Bytes {
 
 ///|
 /// NTLMv2 hash: HMAC-MD5 over `UPPER(user) + domain`, keyed by the NT hash.
-/// Both strings are UTF-16LE, and the user name is uppercased with the
-/// Unicode rules, not the ASCII ones.
+/// Both strings are UTF-16LE, and the user name is uppercased with the simple
+/// Unicode mapping Windows uses (`upper.mbt`), not with the ASCII-only
+/// `String::to_upper` and not with a full case conversion.
 pub fn ntlmv2_hash(user : String, domain : String, password : String) -> Bytes {
   let identity = @crypto.concat(
-    @utf16.encode(user.to_upper(), endianness=Little),
+    @utf16.encode(uppercase_user_name(user), endianness=Little),
     @utf16.encode(domain, endianness=Little),
   )
   @crypto.hmac_md5(nt_hash(password), identity)
